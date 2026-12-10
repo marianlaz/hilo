@@ -44,6 +44,7 @@ $P en la terminal. Lee lo que escribís y lo convierte en algo. Casa: $ROOT
   hilo fork [nombre]        un fork de $P en ./<nombre>: mismo know how, otro nombre, otra persona
   hilo i [cap...]           lista o instala capabilities (know how empaquetado) en caps/
   hilo train [cap]          entrena una capability nueva, o afina una, charlando a partir de un ejemplo
+  hilo tarea [--a destino] "..."  le pasa una tarea a otro Hilo: terminal, fondo, sesion o nube (hilo tarea --help)
 
   hilo pensar on|off        prende o apaga el pensar del ovillo del escritorio (default: apagado)
   hilo dia | hilo noche     fija el tema del ovillo del escritorio; hilo tema auto vuelve a seguir al sistema
@@ -70,7 +71,7 @@ EOF
 # Subcomandos. Cualquier otra cosa sigue hacia el provider como siempre.
 case "${1:-}" in
   -h|--help|help|ayuda) ayuda; exit 0 ;;
-  fork|i|save|delete|pensar|dormir|tema) C=$1; shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  fork|i|save|delete|pensar|dormir|tema|tarea) C=$1; shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-$C" "$@" ;;
   dia|noche) HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-tema" "$1" ;;
   backup) shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-save" "$@" ;;
   train)
