@@ -1,0 +1,19 @@
+#!/bin/sh
+# hilo pensar: prende o apaga el pensar del ovillo del escritorio (hilo vivo). Default: apagado.
+#   hilo pensar on | off | status
+# Prendido, hilo vivo corre body/escritorio/pensar.sh cada 10 min (un claude -p con haiku, ~$0.001 por pensamiento).
+# Apagado, el ovillo sigue andando con el banco fijo de pensamientos.js. No hace falta reiniciar: es un archivo
+# (body/escritorio/pensar.on) que el Swift mira antes de cada pensamiento.
+set -e
+ROOT=${HILO_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
+VIVO="$ROOT/body/escritorio/hilo-vivo.sh"
+case "${1:-status}" in
+  -h|--help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
+  on|off|status) ;;
+  *) echo "hilo pensar on | off | status"; exit 1 ;;
+esac
+[ -x "$VIVO" ] || { echo "Esta casa no tiene hilo vivo en el escritorio (falta $VIVO)."; exit 1; }
+"$VIVO" pensar "$1"
+if [ "$1" != status ] && ! pgrep -f "$ROOT/body/escritorio/build/hilo-vivo" >/dev/null; then
+  echo "Ojo: hilo vivo no está corriendo. Lo arrancás con: $VIVO start"
+fi
