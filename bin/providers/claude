@@ -2,8 +2,8 @@
 # Provider claude: arranca a Hilo en Claude Code. Lo llama bin/hilo con la casa en el entorno (ver el contrato ahí).
 # Quién soy: --agent hilo:hilo (plugins/hilo/agents/hilo.md) y mind/CLAUDE.md como memoria del config dir.
 # Skills: --plugin-dir plugins/hilo (las del plugin); mind/skills las toma solo el config dir mind/.
-# Memoria: CLAUDE_CONFIG_DIR=mind. Permisos: mind/settings.json (allow/deny y defaultMode). El modo lo pone la casa:
-# el flag --permission-mode le gana a defaultMode, así que solo lo pasamos si mind/settings.json no dice ninguno.
+# Memoria: CLAUDE_CONFIG_DIR=mind. Permisos: allow/deny en mind/settings.json; el modo, en "permisos" de la ficha de la
+# casa o, si no dice, de plugins/hilo/hilo.json (acceptEdits, default, plan, bypassPermissions, dontAsk).
 # Extra de este provider: mod/ (el ovillo y el lápiz en la terminal). Es UI de Claude Code; en otros no existe.
 set -e
 ROOT=$HILO_ROOT; MIND=$HILO_MIND; PLUGIN=$HILO_PLUGIN
@@ -53,8 +53,18 @@ fi
 # El mod solo si está (un fork no lo tiene).
 MOD=""
 [ -f "$HILO_MOD/.claude-plugin/plugin.json" ] && MOD="--plugin-dir $HILO_MOD"
-# Modo de permisos: manda permissions.defaultMode de mind/settings.json (o lo que pases con --permission-mode).
-# Si la casa no dice nada, acceptEdits como antes.
-grep -q '"defaultMode"' "$MIND/settings.json" || set -- --permission-mode acceptEdits "$@"
+# Modo de permisos: --permission-mode o --dangerously-skip-permissions a mano, si no "permisos" de la ficha, si no el
+# de plugins/hilo/hilo.json, si no acceptEdits. Va como flag porque el flag le gana a defaultMode de cualquier settings.
+permisos() { [ -f "$1" ] && sed -n 's/.*"permisos": *"\([^"]*\)".*/\1/p' "$1" | head -1; }
+MANUAL=""
+for a in "$@"; do case "$a" in --permission-mode|--permission-mode=*|--dangerously-skip-permissions) MANUAL=1 ;; esac; done
+if [ -z "$MANUAL" ]; then
+  MODO=$(permisos "$ROOT/ficha.json"); MODO=${MODO:-$(permisos "$PLUGIN/hilo.json")}
+  case "${MODO:=acceptEdits}" in
+    default|acceptEdits|plan|bypassPermissions|dontAsk) ;;
+    *) echo "Modo de permisos '$MODO' no existe (ficha o plugins/hilo/hilo.json). Uso acceptEdits." >&2; MODO=acceptEdits ;;
+  esac
+  set -- --permission-mode "$MODO" "$@"
+fi
 # shellcheck disable=SC2086
 CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$PLUGIN" $CAPSARG $MOD --agent hilo:hilo "$@"
