@@ -85,5 +85,28 @@ if [ -z "$MANUAL" ]; then
   esac
   set -- --permission-mode "$MODO" "$@"
 fi
+# Al salir, Claude dice "claude --resume <id>", y eso desde afuera no anda (la sesión vive en mind/, no en ~/.claude).
+# Así que Hilo elige el id antes de arrancar (--session-id) y al salir imprime la línea que sí anda: hilo --resume <id>.
+# Si ya viene un id (--resume <id>, --session-id), es ese; con -c o --resume a elegir, se mira cuál sesión se tocó última.
+# Solo en terminal: con -p (scripts, hilo dormir) no se imprime nada, la salida es de ellos.
+ID=""; ELEGIR=""; prev=""
+for a in "$@"; do
+  case "$prev" in -r|--resume|--session-id) case "$a" in -*) ;; *) ID=$a ;; esac ;; esac
+  case "$a" in -r|--resume|-c|--continue|--resume=*|--session-id=*|-p|--print|--bg|--background) ELEGIR=1 ;; esac
+  prev=$a
+done
+case "$prev" in -r|--resume|-c|--continue) ELEGIR=1 ;; esac
+if [ -z "$ID" ] && [ -z "$ELEGIR" ] && [ -t 1 ]; then
+  ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
+  set -- --session-id "$ID" "$@"
+fi
+PSLUG=$(printf '%s' "$PWD" | sed 's#[^A-Za-z0-9]#-#g')
+trap ':' INT
+RC=0
 # shellcheck disable=SC2086
-CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$NUCLEO" $CAPSARG $MOD --agent "$AGENTE" "$@"
+CLAUDE_CONFIG_DIR="$CONF" claude --plugin-dir "$NUCLEO" $CAPSARG $MOD --agent "$AGENTE" "$@" || RC=$?
+if [ -t 1 ]; then
+  [ -n "$ID" ] || ID=$(ls -t "$CONF/projects/$PSLUG"/*.jsonl 2>/dev/null | head -1 | sed 's#.*/##; s/\.jsonl$//')
+  [ -n "$ID" ] && printf '\nPara seguir esta charla (lo de arriba no anda desde acá):  hilo --resume %s\n' "$ID"
+fi
+exit $RC
