@@ -1,0 +1,19 @@
+#!/bin/sh
+# hilo tema: día o noche del ovillo del escritorio (hilo vivo). Default: auto, sigue a la apariencia de la Mac.
+#   hilo dia | hilo noche        lo fija (atajos de hilo tema dia|noche)
+#   hilo tema auto               vuelve a seguir al sistema
+#   hilo tema                    dice cómo está
+# Es un archivo (body/escritorio/tema) que el Swift mira cada 2 s: no hace falta reiniciar. También lo lee pensar.sh.
+set -e
+ROOT=${HILO_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
+VIVO="$ROOT/body/escritorio/hilo-vivo.sh"
+case "${1:-}" in
+  -h|--help) sed -n '2,6s/^# \{0,1\}//p' "$0"; exit 0 ;;
+  dia|noche|auto|"") ;;
+  *) echo "hilo dia | hilo noche | hilo tema auto | hilo tema"; exit 1 ;;
+esac
+[ -x "$VIVO" ] || { echo "Esta casa no tiene hilo vivo en el escritorio (falta $VIVO)."; exit 1; }
+"$VIVO" tema "$1"
+if [ -n "$1" ] && ! pgrep -f "$ROOT/body/escritorio/build/hilo-vivo" >/dev/null; then
+  echo "Ojo: hilo vivo no está corriendo. Lo arrancás con: $VIVO start"
+fi

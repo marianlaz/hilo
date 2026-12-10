@@ -46,6 +46,7 @@ $P en la terminal. Lee lo que escribís y lo convierte en algo. Casa: $ROOT
   hilo train [cap]          entrena una capability nueva, o afina una, charlando a partir de un ejemplo
 
   hilo pensar on|off        prende o apaga el pensar del ovillo del escritorio (default: apagado)
+  hilo dia | hilo noche     fija el tema del ovillo del escritorio; hilo tema auto vuelve a seguir al sistema
   hilo dormir               pasa las sesiones del día a la memoria, como borrador (--programar para las noches)
   hilo save | backup        guarda la casa en un repo privado (rama backup/<nombre>) y la sube
   hilo delete               hace un save y borra la casa y todo rastro suyo en la Mac
@@ -69,7 +70,8 @@ EOF
 # Subcomandos. Cualquier otra cosa sigue hacia el provider como siempre.
 case "${1:-}" in
   -h|--help|help|ayuda) ayuda; exit 0 ;;
-  fork|i|save|delete|pensar|dormir) C=$1; shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  fork|i|save|delete|pensar|dormir|tema) C=$1; shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  dia|noche) HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-tema" "$1" ;;
   backup) shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-save" "$@" ;;
   train)
     shift; N=${1:-}; [ -n "$N" ] && shift
