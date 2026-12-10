@@ -1,20 +1,61 @@
 #!/bin/sh
-# Hilo en la terminal. Todo vive en esta carpeta: el plugin (plugins/hilo), el mod (mod/), la mente (mind/) y la ficha.
+# Hilo en la terminal: la factory. Prepara la casa y arranca a Hilo en un provider (claude, gemini, ...).
+# Todo vive en esta carpeta: el plugin (plugins/hilo), el mod (mod/), la mente (mind/), la ficha y los providers (bin/providers).
 # Rutas relativas a este archivo: la carpeta se copia a otra Mac y sigue andando (solo pide login de nuevo).
+#
+#   hilo [args]               arranca con el provider de la ficha ("provider"), o claude si no dice nada
+#   hilo --con <provider>     arranca con otro provider por esta vez (también HILO_PROVIDER=<provider>)
+#   hilo default <provider>   deja ese provider como default en la ficha
+#   hilo providers            lista los providers que hay en bin/providers
+#   hilo child | estado       subcomandos: plugins/hilo/bin/hilo-<nombre>. Solo si la primera palabra es exactamente esa.
+#
+# Un provider es un ejecutable en bin/providers/<nombre>. Recibe la casa por entorno y los args que sobran, y tiene que
+# resolver cuatro cosas con eso: quién soy (plugins/hilo/agents/hilo.md + mind/CLAUDE.md), las skills (plugins/hilo/skills
+# y mind/skills), la memoria (mind/, sin mezclarla con la config de ese CLI para otros usos) y los permisos (leer sin
+# preguntar; mandar, borrar o publicar afuera, preguntando). Lo que su CLI no pueda hacer, lo dice en vez de disimularlo.
+#   HILO_ROOT        la casa                      HILO_PLUGIN      plugins/hilo (agente, skills, plantillas)
+#   HILO_MIND        mind/ (memoria y sesiones)   HILO_MOD         mod/ (UI de Claude Code; puede no existir)
+#   HILO_PERSONAJE   nombre del personaje         HILO_PERSONA     nombre de la persona (puede estar vacío)
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MIND="$ROOT/mind"
-PLANTILLAS="$ROOT/plugins/hilo/plantillas"
-# `hilo child`: crea un hijo de Hilo en otra casa. `hilo estado`: qué corre, qué cuesta, qué hay instalado.
-# Solo si la primera palabra es exactamente esa; cualquier otra cosa va a claude como siempre.
-[ "$1" = child ] && { shift; exec "$ROOT/plugins/hilo/bin/hilo-child" "$@"; }
-[ "$1" = estado ] && { shift; exec "$ROOT/plugins/hilo/bin/hilo-estado" "$@"; }
+PLUGIN="$ROOT/plugins/hilo"
+PLANTILLAS="$PLUGIN/plantillas"
+PROVIDERS="$ROOT/bin/providers"
 
 json() { printf '%s' "$1" | sed 's/["\\]/\\&/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'; }
 sedesc() { printf '%s' "$1" | sed 's/[\/&]/\\&/g'; }
-campo() { sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+campo() { [ -f "$ROOT/ficha.json" ] && sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+listar_providers() { ls "$PROVIDERS" 2>/dev/null | tr '\n' ' '; }
 
-# Primera vez en esta casa: se elige quién vive acá desde la terminal, antes de que arranque Claude.
+# Subcomandos. Cualquier otra cosa sigue hacia el provider como siempre.
+case "$1" in
+  child|estado) C=$1; shift; exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  providers) echo "Providers en $PROVIDERS: $(listar_providers)"; echo "Default: $(campo provider)"; exit 0 ;;
+  default)
+    P=$2
+    [ -n "$P" ] || { echo "¿Cuál? hilo default <provider>. Hay: $(listar_providers)"; exit 1; }
+    [ -x "$PROVIDERS/$P" ] || { echo "No conozco el provider '$P'. Hay: $(listar_providers)"; exit 1; }
+    [ -f "$ROOT/ficha.json" ] || { echo "Todavía no hay ficha en $ROOT. Arrancá una vez con 'hilo' y después elegí el default."; exit 1; }
+    if grep -q '"provider":' "$ROOT/ficha.json"; then
+      sed -i '' "s/\"provider\": *\"[^\"]*\"/\"provider\": \"$P\"/" "$ROOT/ficha.json"
+    else
+      sed -i '' "s/^\( *\)\"personaje\":\(.*\)$/&\\
+\1\"provider\": \"$P\",/" "$ROOT/ficha.json"
+    fi
+    echo "Default: $P. Para probar otro por una vez: hilo --con <provider>."; exit 0 ;;
+esac
+
+# Qué provider arranca: --con por esta vez, HILO_PROVIDER, la ficha, o claude.
+PROVIDER=${HILO_PROVIDER:-}
+if [ "$1" = --con ]; then
+  PROVIDER=$2; shift 2 || { echo "hilo --con <provider>. Hay: $(listar_providers)"; exit 1; }
+fi
+[ -n "$PROVIDER" ] || PROVIDER=$(campo provider)
+PROVIDER=${PROVIDER:-claude}
+[ -x "$PROVIDERS/$PROVIDER" ] || { echo "No conozco el provider '$PROVIDER'. Hay: $(listar_providers)"; exit 1; }
+
+# Primera vez en esta casa: se elige quién vive acá desde la terminal, antes de que arranque el modelo.
 # Hilo tal cual, u otro personaje con nombre y soul (cómo habla, qué le importa, en qué se diferencia de Hilo).
 # El nombre de la persona lo pregunta el personaje en la bienvenida, no acá. Sin terminal (scripts, pipes) nace Hilo;
 # HILO_PERSONAJE y HILO_SOUL saltan las preguntas. Si la ficha ya está, no se toca.
@@ -60,31 +101,9 @@ if [ ! -f "$MIND/CLAUDE.md" ]; then
     sed '/^## Cómo sos$/,/^$/d' "$T"
   fi | sed -e "s/{{persona}}/$P/g" -e "s/{{personaje}}/$PJ/g" > "$MIND/CLAUDE.md"
 fi
-[ -f "$MIND/settings.json" ] || cp "$PLANTILLAS/settings.json" "$MIND/settings.json"
 mkdir -p "$MIND/skills"
 
-# Claude guarda las conversaciones en mind/projects/<ruta con guiones>/. "sessions" en la raíz apunta ahí.
-SLUG=$(printf '%s' "$ROOT" | sed 's#[^A-Za-z0-9]#-#g')
-mkdir -p "$MIND/projects/$SLUG"
-ln -sfn "mind/projects/$SLUG" "$ROOT/sessions"
-# Hilo arranca en la carpeta donde estás, con la cuenta de esa carpeta (misma regla que la función claude del .zshrc):
-# ~/Documents/travelx o un .claude-travelx en el árbol → cuenta TravelX; el resto → la mente de Hilo.
-CONF="$MIND"
-d=$PWD
-while [ "$d" != / ]; do
-  if [ "$d" = "$HOME/Documents/travelx" ] || [ -f "$d/.claude-travelx" ]; then CONF="$HOME/.claude-travelx"; break; fi
-  d=$(dirname "$d")
-done
-# Con otra cuenta, Hilo se lleva su mente (CLAUDE.md) y sus reglas (settings: lo que no puede mandar ni borrar).
-if [ "$CONF" != "$MIND" ]; then
-  set -- --settings "$MIND/settings.json" --append-system-prompt-file "$MIND/CLAUDE.md" --add-dir "$ROOT" "$@"
-fi
-# `hilo --resume` / `hilo -c` sin id: Claude lista las sesiones de la carpeta donde estás parado, y las de Hilo
-# viven en la casa. Así que para elegir una, se para en la casa primero. Con un id o nombre, no hace falta.
-prev=""
-for a in "$@"; do
-  case "$prev" in -r|--resume) case "$a" in -*) cd "$ROOT" ;; esac ;; esac
-  prev=$a
-done
-case "$prev" in -r|--resume|-c|--continue) cd "$ROOT" ;; esac
-CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$ROOT/plugins/hilo" --plugin-dir "$ROOT/mod" --agent hilo:hilo --permission-mode acceptEdits "$@"
+HILO_ROOT=$ROOT HILO_MIND=$MIND HILO_PLUGIN=$PLUGIN HILO_MOD="$ROOT/mod" HILO_PROVIDER=$PROVIDER
+HILO_PERSONAJE=$(campo personaje) HILO_PERSONA=$(campo persona)
+export HILO_ROOT HILO_MIND HILO_PLUGIN HILO_MOD HILO_PROVIDER HILO_PERSONAJE HILO_PERSONA
+exec "$PROVIDERS/$PROVIDER" "$@"

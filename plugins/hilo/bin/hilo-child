@@ -67,8 +67,8 @@ case "$CASA" in "~"*) CASA="$HOME${CASA#\~}" ;; esac
 
 # La casa: lo mínimo para que bin/hilo arranque.
 mkdir -p "$CASA/bin" "$CASA/plugins" "$CASA/mind"
-cp "$MADRE/bin/hilo" "$CASA/bin/hilo"
-chmod +x "$CASA/bin/hilo"
+cp -R "$MADRE/bin/." "$CASA/bin/"   # bin/ entero: la factory y sus providers
+chmod +x "$CASA/bin/hilo" "$CASA"/bin/providers/*
 # El plugin va copiado, no symlinkeado: la casa hija tiene que seguir andando si se mueve a otra carpeta u otra Mac,
 # y un symlink a la madre se rompe con eso. Es chico (agente, skills, plantillas). `madre` en la ficha dice de dónde salió.
 cp -R "$MADRE/plugins/hilo" "$CASA/plugins/hilo"
@@ -109,7 +109,7 @@ echo
 echo "Listo${PERSONA:+, $PERSONA}. Nació $PERSONAJE."
 echo "  casa      $CASA"
 echo "  ficha     $CASA/ficha.json (persona, personaje${SOUL:+, soul}, primeraVez, creada, madre)"
-echo "  lanzador  $CASA/bin/hilo (copia del de la madre)"
+echo "  lanzador  $CASA/bin (hilo y providers, copia de la madre)"
 echo "  plugin    $CASA/plugins/hilo (copia del de la madre)"
 echo "  mente     $CASA/mind/CLAUDE.md (el resto de mind/ nace al primer arranque)"
 echo "  atajo     $ATAJO_MSG"
