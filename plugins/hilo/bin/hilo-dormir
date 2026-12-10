@@ -1,0 +1,135 @@
+#!/bin/bash
+# hilo dormir: pasa lo que pasó (las sesiones) a lo que Hilo sabe (la memoria), como borrador.
+#   hilo dormir                      lee las sesiones de las últimas 24 h y deja mind/memoria/dormir/<fecha>.md
+#   hilo dormir --horas N            otra ventana (default 24)
+#   hilo dormir --modelo M           modelo para dormir (default: el de la casa; HILO_DUERME_MODELO)
+#   hilo dormir --solo-digesto       arma el digesto de las sesiones y no llama a Claude (para ver qué leería)
+#   hilo dormir --programar [HH:MM]  todas las noches a esa hora con launchd (default 05:00)
+#   hilo dormir --desprogramar       saca el launchd
+#   hilo dormir status               si está programado y cuándo durmió por última vez
+# Cómo duerme (de Complementary Learning Systems, Kumaran-Hassabis-McClelland 2016): no repite todo el día, pondera.
+# Se queda con lo que salió mal, lo que la persona decidió, las correcciones, dónde quedó algo. Lo que encaja en un
+# tema que ya está en MEMORY.md se propone como agregado; lo que contradice una nota vieja se escribe citando la vieja.
+# Nunca toca MEMORY.md ni las notas: deja un borrador y la persona lo mira a la mañana.
+set -e
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+ROOT=${HILO_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
+MIND="$ROOT/mind"
+MEM=$(cd "$MIND/memoria" 2>/dev/null && pwd -P || true)
+[ -n "$MEM" ] || { echo "No encuentro la memoria: falta $MIND/memoria (link a projects/<casa>/memory)."; exit 1; }
+DORMIR="$MEM/dormir"; mkdir -p "$DORMIR/digestos"
+HORAS=24; MODELO="${HILO_DUERME_MODELO:-}"; SOLO=0; ACCION=dormir; HORA=05:00
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    --horas) HORAS=$2; shift ;;
+    --modelo) MODELO=$2; shift ;;
+    --solo-digesto) SOLO=1 ;;
+    --programar) ACCION=programar; case "${2:-}" in [0-9][0-9]:[0-9][0-9]) HORA=$2; shift ;; esac ;;
+    --desprogramar) ACCION=desprogramar ;;
+    status) ACCION=status ;;
+    *) echo "No entiendo '$1'. hilo dormir --help"; exit 1 ;;
+  esac; shift
+done
+PLIST="$HOME/Library/LaunchAgents/com.marianlaz.hilo-dormir.plist"
+case $ACCION in
+  programar)
+    H=${HORA%%:*}; M=${HORA##*:}
+    cat > "$PLIST" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.marianlaz.hilo-dormir</string>
+  <key>ProgramArguments</key><array><string>$ROOT/bin/hilo</string><string>dormir</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>$((10#$H))</integer><key>Minute</key><integer>$((10#$M))</integer></dict>
+  <key>StandardOutPath</key><string>$DORMIR/launchd.log</string>
+  <key>StandardErrorPath</key><string>$DORMIR/launchd.log</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+</dict></plist>
+PL
+    launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PLIST"
+    echo "Programado: todas las noches a las $HORA. Borradores en $DORMIR/. Log: $DORMIR/launchd.log"; exit 0 ;;
+  desprogramar)
+    launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true; rm -f "$PLIST"; echo "Desprogramado."; exit 0 ;;
+  status)
+    if [ -f "$PLIST" ]; then echo "Programado: $(grep -A2 Hour "$PLIST" | grep -o '<integer>[0-9]*' | tr -d '<integer>' | paste -sd: -)"; else echo "No está programado (hilo dormir --programar)."; fi
+    U=$(ls -t "$DORMIR"/*.md 2>/dev/null | head -1); [ -n "$U" ] && echo "Último borrador: $U" || echo "Nunca durmió."
+    [ -f "$DORMIR/dormir.jsonl" ] && tail -1 "$DORMIR/dormir.jsonl"; exit 0 ;;
+esac
+
+# 1. El digesto: lo que se dijo en las sesiones de la ventana, sin resultados de herramientas, recortado.
+FECHA=$(date +%Y-%m-%d); DIG="$DORMIR/digestos/$FECHA.md"
+python3 -I - "$MIND/projects" "$HORAS" "$DIG" <<'PY'
+import sys, os, json, time, glob, datetime
+root, horas, out = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+cutoff = time.time() - horas*3600
+MAXMSG, MAXSES, MAXTOT = 700, 40000, 160000
+ses = []
+for f in sorted(glob.glob(os.path.join(root, '*', '*.jsonl')) + glob.glob(os.path.join(root, '*', '*', 'subagents', '*.jsonl'))):
+    if os.path.getmtime(f) < cutoff: continue
+    msgs, t0, t1 = [], None, None
+    for line in open(f, encoding='utf-8', errors='ignore'):
+        try: j = json.loads(line)
+        except Exception: continue
+        if j.get('type') not in ('user', 'assistant'): continue
+        ts = j.get('timestamp', '')
+        if ts:
+            t1 = ts
+            if not t0: t0 = ts
+        c = j.get('message', {}).get('content')
+        parts = []
+        if isinstance(c, str): parts.append(c)
+        elif isinstance(c, list):
+            for x in c:
+                if not isinstance(x, dict): continue
+                if x.get('type') == 'text': parts.append(x['text'])
+                elif x.get('type') == 'tool_use': parts.append('[usa %s]' % x.get('name', '?'))
+        t = '\n'.join(p for p in parts if p).strip()
+        if not t or t.startswith('<'): continue
+        if len(t) > MAXMSG: t = t[:MAXMSG] + ' […]'
+        try: hl = datetime.datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone().strftime('%H:%M')
+        except Exception: hl = '--:--'
+        msgs.append(('%s %s' % (hl, 'Mariano' if j['type']=='user' else 'Hilo'), t))
+    if not msgs: continue
+    body = '\n'.join('**%s:** %s' % m for m in msgs)
+    if len(body) > MAXSES:
+        body = body[:int(MAXSES*0.4)] + '\n\n[… recorte: sesión larga …]\n\n' + body[-int(MAXSES*0.6):]
+    ses.append((f, t0, t1, len(msgs), body))
+tot = sum(len(s[4]) for s in ses)
+if tot > MAXTOT and ses:
+    k = MAXTOT / tot
+    ses = [(f, t0, t1, n, b[:int(len(b)*k*0.4)] + '\n\n[… recorte global …]\n\n' + b[-int(len(b)*k*0.6):]) for f, t0, t1, n, b in ses]
+with open(out, 'w', encoding='utf-8') as o:
+    o.write('# Digesto de sesiones, últimas %g h (%s)\n\n' % (horas, datetime.datetime.now().strftime('%d/%m/%Y %H:%M')))
+    o.write('%d sesiones. Sin resultados de herramientas; mensajes recortados a %d caracteres.\n\n' % (len(ses), MAXMSG))
+    for f, t0, t1, n, b in ses:
+        loc = lambda x: datetime.datetime.fromisoformat(x.replace('Z', '+00:00')).astimezone().strftime('%d/%m %H:%M') if x else ''
+        o.write('## %s\n%s → %s (hora local), %d mensajes\n\n%s\n\n' % (f, loc(t0), loc(t1), n, b))
+print('%d sesiones, %d caracteres' % (len(ses), sum(len(s[4]) for s in ses)))
+PY
+[ "$SOLO" = 1 ] && { echo "Digesto: $DIG"; exit 0; }
+
+# 2. Dormir: Hilo lee el digesto y MEMORY.md y deja el borrador. Nunca toca la memoria.
+BORR="$DORMIR/$FECHA.md"
+PROMPT="Estás durmiendo (hilo dormir). Leé entero el digesto de las sesiones de hoy en $DIG y el índice de tu memoria en $MEM/MEMORY.md (solo el índice y los títulos de las notas en $MEM/, no hace falta abrirlas todas; abrí una nota solo si lo que vas a proponer la toca).
+Escribí UN archivo, $BORR, con las notas de memoria que propondrías. Es un borrador: Mariano lo mira a la mañana. No modifiques MEMORY.md ni ninguna nota existente ni ningún otro archivo.
+Cómo elegir (ponderá, no repitas el día): lo que salió mal y por qué; lo que Mariano decidió, con sus palabras textuales; las correcciones que te hizo o le hiciste; dónde quedó algo (archivos, comandos, pendientes); lo que aprendiste de herramientas. Lo rutinario no va. Nada sensible: ni montos, ni contraseñas, ni textos de mensajes privados, ni nombres de terceros si no hacen falta.
+Formato del archivo: título '# Borrador de memoria, $FECHA'. Después, por cada propuesta, un bloque con: '## <título>' ; una línea 'Destino: nota nueva <nombre.md>' o 'Destino: agregar a <nota existente.md>' ; el texto de la nota, corto, con fecha ; 'Recibo: <archivo de sesión> <hora>'. Si una propuesta contradice algo que ya dice una nota, citá la línea vieja y marcá 'Contradice:'. Cerrá con '## Para Mariano' y a lo sumo tres preguntas que no pudiste resolver, o 'nada'.
+Al terminar, respondé solo con cuántas propuestas dejaste y la ruta del archivo."
+cd "$ROOT"
+T0=$(date +%s)
+"$ROOT/bin/hilo" -p --output-format json ${MODELO:+--model "$MODELO"} -- "$PROMPT" >"$DORMIR/ultimo.json" 2>"$DORMIR/ultimo-error.log" || true
+python3 -I - "$DORMIR/dormir.jsonl" "$FECHA" "${MODELO:-default}" "$T0" "$BORR" "$DORMIR/ultimo.json" <<'PY'
+import json, sys, time, os
+log, fecha, modelo, t0, borr, js = sys.argv[1:7]
+raw = open(js, encoding='utf-8', errors='ignore').read()
+try: d = json.loads(raw)
+except Exception: d = {"result": raw[-500:], "is_error": True}
+u = d.get("usage") or {}
+fila = {"fecha": fecha, "modelo": modelo, "s": int(time.time()) - int(t0), "ctx": u.get("input_tokens",0)+u.get("cache_creation_input_tokens",0)+u.get("cache_read_input_tokens",0),
+        "salida": u.get("output_tokens",0), "usd": d.get("total_cost_usd",0), "error": bool(d.get("is_error")), "borrador": os.path.exists(borr)}
+open(log, "a").write(json.dumps(fila, ensure_ascii=False) + "\n")
+print((d.get("result") or "").strip()[:600])
+print("%s · %ds · $%.3f · borrador %s" % (modelo, fila["s"], fila["usd"] or 0, "sí" if fila["borrador"] else "NO"))
+PY
