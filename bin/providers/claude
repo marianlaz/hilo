@@ -29,6 +29,10 @@ if [ "$CONF" != "$MIND" ]; then
   set -- --settings "$MIND/settings.json" --append-system-prompt-file "$MIND/CLAUDE.md" --add-dir "$ROOT" "$@"
 fi
 
+# Desde el home, Hilo arranca parado en la casa. Si no, Claude toma el home como "proyecto" y lee ~/.claude/settings.json
+# (los permisos y hooks de la otra cuenta) como settings de ese proyecto, y pide confiar en la carpeta en cada arranque.
+[ "$PWD" = "$HOME" ] && cd "$ROOT"
+
 # `hilo --resume` / `hilo -c` sin id: Claude lista las sesiones de la carpeta donde estás parado, y las de Hilo
 # viven en la casa. Así que para elegir una, se para en la casa primero. Con un id o nombre, no hace falta.
 prev=""
