@@ -1,0 +1,111 @@
+#!/bin/sh
+# hilo save: guarda la casa entera en git, en la rama backup/<nombre> de un repo privado. También: hilo backup.
+#   hilo save [--repo <dueño/nombre>] [-m <mensaje>] [--forzar]
+# Repo: --repo, HILO_BACKUP_REPO, "backupRepo" en la ficha, o <tu usuario de gh>/hilo-casas. Si no existe, se crea
+# privado con gh. Si es público, no guarda (la casa tiene memoria y charlas): HILO_BACKUP_PUBLICO=1 lo fuerza.
+# Entra todo menos credenciales y lo que se regenera solo: mind/.claude.json, *.key, mind/sessions, mind/backups,
+# mind/session-env, mind/shell-snapshots, mind/cache, mind/caps-claude, node_modules. Las charlas de esta casa que
+# hayan quedado en otros config dirs (~/.claude*/projects/<casa>) entran en _rastros/.
+# Antes de subir busca tokens (GitHub, Anthropic, Slack, AWS, Google, claves privadas): si encuentra, no sube nada.
+# La rama es de una casa (ruta en el commit). Si es de otra ruta, no la pisa: --forzar si moviste esta casa.
+# Sale con 0 solo si el commit quedó en el remoto (lo verifica con ls-remote). hilo delete depende de eso.
+# Restaurar: git clone -b backup/<nombre> https://github.com/<dueño>/hilo-casas <carpeta>, y loguearse de nuevo.
+set -e
+SELF=$0
+while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+# La casa es la de este script (plugins/hilo/bin está adentro de la casa), no la del entorno.
+ROOT=$(cd "$(dirname "$SELF")/../../.." && pwd)
+[ -f "$ROOT/ficha.json" ] || { echo "No hay ficha.json en $ROOT. No es una casa."; exit 1; }
+campo() { sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+
+REPO=${HILO_BACKUP_REPO:-$(campo backupRepo)}; MSG=""; FORZAR=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) REPO=$2; shift 2 ;;
+    -m) MSG=$2; shift 2 ;;
+    --forzar) FORZAR=1; shift ;;
+    -h|--help) sed -n '2,12p' "$SELF"; exit 0 ;;
+    *) echo "No conozco $1. hilo save [--repo <dueño/nombre>] [-m <mensaje>] [--forzar]"; exit 1 ;;
+  esac
+done
+
+command -v gh >/dev/null 2>&1 || { echo "Necesito gh (GitHub CLI) logueado: brew install gh && gh auth login"; exit 1; }
+command -v rsync >/dev/null 2>&1 || { echo "Necesito rsync."; exit 1; }
+if [ -z "$REPO" ]; then
+  OWNER=$(gh api user -q .login) || { echo "gh no está logueado: gh auth login"; exit 1; }
+  REPO="$OWNER/hilo-casas"
+fi
+
+PERSONAJE=$(campo personaje)
+SLUG=$(printf '%s' "${PERSONAJE:-$(basename "$ROOT")}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/--*/-/g; s/^-//; s/-$//')
+BRANCH="backup/${SLUG:-casa}"
+URL="https://github.com/$REPO.git"
+g() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
+
+# El repo: privado o nada.
+if ! VIS=$(gh repo view "$REPO" --json visibility -q .visibility 2>/dev/null); then
+  echo "No existe $REPO. Lo creo privado."
+  gh repo create "$REPO" --private --description "Backups de casas de Hilo (hilo save). Privado: tiene memoria y charlas." >/dev/null
+  VIS=PRIVATE
+fi
+if [ "$VIS" != PRIVATE ] && [ -z "${HILO_BACKUP_PUBLICO:-}" ]; then
+  echo "$REPO es $VIS. No guardo la casa ahí: tiene memoria y charlas. Usá otro repo, o HILO_BACKUP_PUBLICO=1 si es a propósito."
+  exit 1
+fi
+
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+W="$TMP/casa"
+if g ls-remote --exit-code --heads "$URL" "$BRANCH" >/dev/null 2>&1; then
+  g clone -q --depth 1 -b "$BRANCH" "$URL" "$W"
+  DUENA=$(git -C "$W" log -1 --format=%b | sed -n 's/^Casa: //p' | head -1)
+  if [ -n "$DUENA" ] && [ "$DUENA" != "$ROOT" ] && [ -z "$FORZAR" ]; then
+    echo "La rama $BRANCH es de otra casa ($DUENA). No la piso."
+    echo "Si moviste esta casa, hilo save --forzar. Si es otra casa con el mismo nombre, hilo save --repo <otro repo>."
+    exit 1
+  fi
+else
+  git init -q "$W"; git -C "$W" checkout -q -b "$BRANCH"; git -C "$W" remote add origin "$URL"
+fi
+
+rsync -a --delete \
+  --exclude=/.git --exclude=/_rastros \
+  --exclude=/mind/.claude.json --exclude='/mind/.claude.json.*' --exclude=.credentials.json --exclude=credentials.json \
+  --exclude='*.key' --exclude='*.pem' --exclude='id_rsa*' --exclude='id_ed25519*' --exclude=.env --exclude='.env.*' \
+  --exclude=/mind/sessions/ --exclude=/mind/backups/ --exclude=/mind/session-env/ --exclude=/mind/shell-snapshots/ \
+  --exclude=/mind/cache/ --exclude=/mind/caps-claude/ --exclude=/mind/statsig/ --exclude=/mind/telemetry/ \
+  --exclude=/mind/plugins/marketplaces/ --exclude=/mind/plugins/cache/ \
+  --exclude=node_modules/ --exclude=.DS_Store \
+  "$ROOT/" "$W/"
+# Charlas de esta casa en otros config dirs (otra cuenta, o claude sin hilo).
+PSLUG=$(printf '%s' "$ROOT" | sed 's#[^A-Za-z0-9]#-#g')
+rm -rf "$W/_rastros"
+for c in "$HOME"/.claude "$HOME"/.claude-*; do
+  [ -d "$c/projects/$PSLUG" ] || continue
+  mkdir -p "$W/_rastros/$(basename "$c")/projects"
+  cp -R "$c/projects/$PSLUG" "$W/_rastros/$(basename "$c")/projects/"
+done
+
+GRANDE=$(find "$W" -path "$W/.git" -prune -o -type f -size +95M -print | sed "s#^$W/##")
+[ -z "$GRANDE" ] || { echo "Estos archivos pasan el límite de GitHub (100 MB), no guardo nada:"; echo "$GRANDE"; exit 1; }
+
+git -C "$W" add -A
+# Tokens pegados en charlas, notas o settings: si aparece uno, no sube nada.
+TOKENS='gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,}|sk-ant-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+CON=$(git -C "$W" grep --cached -I -l -E "$TOKENS" || true)
+if [ -n "$CON" ]; then
+  echo "Encontré algo que parece un token o una clave en estos archivos. No subí nada:"
+  printf '%s\n' "$CON" | sed 's/^/  /'
+  echo "Sacalo (o borrá esa charla) y corré hilo save de nuevo."
+  exit 1
+fi
+if git -C "$W" diff --cached --quiet && git -C "$W" rev-parse -q --verify HEAD >/dev/null; then
+  echo "Sin cambios desde el último save. $REPO, rama $BRANCH, commit $(git -C "$W" rev-parse --short HEAD)."
+  exit 0
+fi
+git -C "$W" commit -q -m "${MSG:-save: ${PERSONAJE:-casa} $(date '+%F %H:%M')}" -m "Casa: $ROOT"
+OUT=$(g -C "$W" push -q origin "HEAD:refs/heads/$BRANCH" 2>&1) || { echo "$OUT"; echo "El push falló."; exit 1; }
+
+LOCAL=$(git -C "$W" rev-parse HEAD)
+REMOTO=$(g ls-remote --heads "$URL" "$BRANCH" | cut -f1)
+[ "$LOCAL" = "$REMOTO" ] || { echo "El push no quedó: local $LOCAL, remoto ${REMOTO:-nada}."; exit 1; }
+echo "Guardado: $REPO, rama $BRANCH, commit $(printf '%.7s' "$LOCAL"). https://github.com/$REPO/tree/$BRANCH"

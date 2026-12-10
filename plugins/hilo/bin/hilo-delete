@@ -1,0 +1,74 @@
+#!/bin/sh
+# hilo delete: borra la casa entera y todo rastro suyo en la Mac, después de guardarla con hilo save.
+#   hilo delete [--si] [--repo <dueño/nombre>]
+# Orden: hilo save (si falla o el commit no llega al remoto, no se borra nada), y después: la carpeta de la casa, los
+# atajos de ~/.local/bin que la arrancan, su login en el llavero (Claude Code-credentials-<hash de mind/>) y las
+# charlas que haya dejado en otros config dirs (~/.claude*/projects/<casa>, ya guardadas en _rastros/).
+# Pide escribir el nombre para confirmar; --si lo salta (para scripts). No borra una casa que sea un repo git (la madre).
+set -e
+SELF=$0
+while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+# La casa es la de este script (plugins/hilo/bin está adentro de la casa), no la del entorno.
+ROOT=$(cd "$(dirname "$SELF")/../../.." && pwd)
+SELF_DIR=$(cd "$(dirname "$SELF")" && pwd)
+campo() { sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+
+SI=""; SAVEARGS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --si) SI=1; shift ;;
+    --repo) SAVEARGS="--repo $2"; shift 2 ;;
+    -h|--help) sed -n '2,7p' "$SELF"; exit 0 ;;
+    *) echo "No conozco $1. hilo delete [--si] [--repo <dueño/nombre>]"; exit 1 ;;
+  esac
+done
+[ -f "$ROOT/ficha.json" ] || { echo "No hay ficha.json en $ROOT. No es una casa."; exit 1; }
+[ ! -e "$ROOT/.git" ] || { echo "$ROOT es un repo git: es la casa madre o un checkout. No la borro con hilo delete."; exit 1; }
+case "$ROOT" in "$HOME"|/|"") echo "No borro $ROOT."; exit 1 ;; esac
+
+NOMBRE=$(campo personaje); NOMBRE=${NOMBRE:-$(basename "$ROOT")}
+PSLUG=$(printf '%s' "$ROOT" | sed 's#[^A-Za-z0-9]#-#g')
+LLAVE="Claude Code-credentials-$(printf '%s' "$ROOT/mind" | shasum -a 256 | cut -c1-8)"
+# Atajo de esta casa: la línea exacta que escribe hilo fork, no cualquier archivo que nombre la ruta.
+ATAJOS=$(grep -lFx "exec \"$ROOT/bin/hilo\" \"\$@\"" "$HOME"/.local/bin/* 2>/dev/null || true)
+NL='
+'
+IFS_ORIG=$IFS
+RASTROS=""
+for c in "$HOME"/.claude "$HOME"/.claude-*; do
+  [ -d "$c/projects/$PSLUG" ] && RASTROS="$RASTROS${RASTROS:+$NL}$c/projects/$PSLUG"
+done
+IFS=$NL  # ATAJOS y RASTROS van uno por línea: los loops no se rompen con espacios en las rutas.
+
+echo "Se borra $NOMBRE, sin vuelta atrás en esta Mac:"
+echo "  casa      $ROOT ($(du -sh "$ROOT" | cut -f1))"
+for a in $ATAJOS; do echo "  atajo     $a"; done
+security find-generic-password -s "$LLAVE" >/dev/null 2>&1 && echo "  llavero   $LLAVE"
+for r in $RASTROS; do echo "  charlas   $r"; done
+echo "Antes, todo va a un backup privado (hilo save)."
+if [ -z "$SI" ]; then
+  [ -t 0 ] || { echo "Sin terminal: hilo delete --si"; exit 1; }
+  printf 'Escribí "%s" para borrar: ' "$NOMBRE"; IFS= read -r R || R=""
+  [ "$R" = "$NOMBRE" ] || { echo "No coincide. No borré nada."; exit 1; }
+fi
+
+echo
+IFS=$IFS_ORIG
+# shellcheck disable=SC2086
+"$SELF_DIR/hilo-save" $SAVEARGS -m "delete: último save de $NOMBRE antes de borrarlo $(date '+%F %H:%M')" \
+  || { echo "El backup falló. No borré nada."; exit 1; }
+
+cd /
+IFS=$NL
+for a in $ATAJOS; do rm -f "$a"; done
+while security delete-generic-password -s "$LLAVE" >/dev/null 2>&1; do :; done
+for r in $RASTROS; do rm -rf "$r"; done
+rm -rf "$ROOT"
+
+QUEDA=""
+[ ! -e "$ROOT" ] || QUEDA="$QUEDA $ROOT"
+for a in $ATAJOS; do [ ! -e "$a" ] || QUEDA="$QUEDA $a"; done
+for r in $RASTROS; do [ ! -e "$r" ] || QUEDA="$QUEDA $r"; done
+security find-generic-password -s "$LLAVE" >/dev/null 2>&1 && QUEDA="$QUEDA llavero:$LLAVE"
+[ -z "$QUEDA" ] || { echo "Quedó algo:$QUEDA"; exit 1; }
+echo "$NOMBRE borrado. No queda nada en esta Mac; el backup está en la rama de arriba."
