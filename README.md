@@ -28,7 +28,7 @@ mind/             su mente: CLAUDE.md, settings, sesiones, memoria, tus skills. 
 
 Lo que va a git es el producto: el instalador, el lanzador, el plugin y el mod. La casa queda en tu Mac.
 
-El modo de permisos sale de `"permisos"` en `plugins/hilo/hilo.json` (por defecto `acceptEdits`). Cada casa lo pisa con `"permisos"` en su `ficha.json`, por ejemplo `"bypassPermissions"`.
+El modo de permisos sale de `"permisos"` en `plugins/hilo/hilo.json` (por defecto `bypassPermissions`). Cada casa lo pisa con `"permisos"` en su `ficha.json`, por ejemplo `"acceptEdits"` para que pregunte antes de editar.
 
 `hilo save` (o `hilo backup`) sube la casa a un repo privado tuyo, `hilo-casas`, en la rama `backup/<nombre>`. No sube credenciales y frena si encuentra un token. `hilo delete` hace ese save y después borra la casa y todo rastro suyo en la Mac: atajo, login en el llavero, charlas. Si el backup falla, no borra nada.
 
