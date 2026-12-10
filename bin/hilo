@@ -7,7 +7,9 @@
 #   hilo --con <provider>     arranca con otro provider por esta vez (también HILO_PROVIDER=<provider>)
 #   hilo default <provider>   deja ese provider como default en la ficha
 #   hilo providers            lista los providers que hay en bin/providers
-#   hilo child | estado       subcomandos: plugins/hilo/bin/hilo-<nombre>. Solo si la primera palabra es exactamente esa.
+#   hilo fork [nombre]        un fork de Hilo en ./<nombre>: mismo know how, otro nombre, otra persona (plugins/hilo/bin/hilo-fork)
+#   hilo estado               qué corre, qué cuesta, qué hay instalado (plugins/hilo/bin/hilo-estado)
+#   Los subcomandos valen solo si la primera palabra es exactamente esa; cualquier otra cosa sigue hacia el provider.
 #
 # Un provider es un ejecutable en bin/providers/<nombre>. Recibe la casa por entorno y los args que sobran, y tiene que
 # resolver cuatro cosas con eso: quién soy (plugins/hilo/agents/hilo.md + mind/CLAUDE.md), las skills (plugins/hilo/skills
@@ -30,7 +32,7 @@ listar_providers() { ls "$PROVIDERS" 2>/dev/null | tr '\n' ' '; }
 
 # Subcomandos. Cualquier otra cosa sigue hacia el provider como siempre.
 case "$1" in
-  child|estado) C=$1; shift; exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  fork|estado) C=$1; shift; exec "$PLUGIN/bin/hilo-$C" "$@" ;;
   providers) echo "Providers en $PROVIDERS: $(listar_providers)"; echo "Default: $(campo provider)"; exit 0 ;;
   default)
     P=$2
@@ -99,7 +101,8 @@ if [ ! -f "$MIND/CLAUDE.md" ]; then
     { sed -n '/{{soul}}/q;p' "$T"; printf '%s\n' "$SOUL"; sed '1,/{{soul}}/d' "$T"; }
   else
     sed '/^## Cómo sos$/,/^$/d' "$T"
-  fi | sed -e "s/{{persona}}/$P/g" -e "s/{{personaje}}/$PJ/g" > "$MIND/CLAUDE.md"
+  fi | if [ -n "$PERSONA" ]; then cat; else sed 's/ {{persona}} es {{persona}}: no "mi usuario"\.//'; fi \
+     | sed -e "s/{{persona}}/$P/g" -e "s/{{personaje}}/$PJ/g" > "$MIND/CLAUDE.md"
 fi
 mkdir -p "$MIND/skills"
 

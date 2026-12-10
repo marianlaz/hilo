@@ -4,7 +4,7 @@
 #   hilo estado --ctx    además mide el contexto inicial (una llamada chica con haiku por cuerpo) y lo guarda
 #   hilo estado --json   lo mismo, como JSON
 # Solo lee: logs, launchd, ps, archivos de la casa. No cambia nada (salvo --ctx, que guarda mind/estado-ctx.json).
-# Todo es opcional: en un hijo sin escritorio ni hilo-mac muestra solo lo que hay.
+# Todo es opcional: en un fork sin escritorio ni hilo-mac muestra solo lo que hay.
 set -e
 SELF=$0
 while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
@@ -52,7 +52,7 @@ def hace(ts):
 
 ficha = leer_json(os.path.join(ROOT, "ficha.json"), {}) or {}
 personaje = ficha.get("personaje") or "Hilo"
-E = {"casa": ROOT, "personaje": personaje, "procesos": [], "costo_hoy": [], "ctx": {}, "instalado": [], "config": {}, "hijos": []}
+E = {"casa": ROOT, "personaje": personaje, "procesos": [], "costo_hoy": [], "ctx": {}, "instalado": [], "config": {}, "forks": []}
 
 # ---- procesos
 esc = os.path.join(ROOT, "body", "escritorio")
@@ -133,11 +133,39 @@ skills = sorted(os.listdir(os.path.join(ROOT, "plugins", "hilo", "skills"))) if 
 skills = [s for s in skills if not s.startswith(".")]
 E["instalado"].append(("plugin", f"hilo {plugin.get('version', '?')}", f"{len(skills)} skills: " + ", ".join(skills)))
 
-# ---- hijos: casas con ficha.madre = esta
+# ---- forks: casas con ficha.origen (o madre, las viejas) = esta
 for f in glob.glob(os.path.join(HOME, "Desktop", "*", "ficha.json")) + glob.glob(os.path.join(HOME, "Documents", "*", "ficha.json")):
     d = leer_json(f, {}) or {}
-    if d.get("madre") and os.path.realpath(d["madre"]) == os.path.realpath(ROOT):
-        E["hijos"].append({"personaje": d.get("personaje"), "casa": os.path.dirname(f), "creada": d.get("creada", "")})
+    if (d.get("origen") or d.get("madre")) and os.path.realpath(d.get("origen") or d["madre"]) == os.path.realpath(ROOT):
+        E["forks"].append({"personaje": d.get("personaje"), "casa": os.path.dirname(f), "creada": d.get("creada", "")})
+
+# ---- historial: últimos 14 días por fuente (solo va en --json; lo lee el tablero)
+dias = [(datetime.date.today() - datetime.timedelta(days=i)).isoformat() for i in range(13, -1, -1)]
+H = {"dias": dias, "pensar": None, "hilo_mac": None}
+if os.path.isdir(esc):
+    pens_h = jsonl(os.path.join(esc, "build", "pensar.jsonl"))
+    por = {d: [p for p in pens_h if p.get("ts", "").startswith(d)] for d in dias}
+    H["pensar"] = {"llamadas": [len(por[d]) for d in dias], "usd": [round(sum(p.get("usd", 0) for p in por[d]), 4) for d in dias],
+        "errores": [sum(1 for p in por[d] if p.get("error")) for d in dias]}
+if os.path.exists(mac_log):
+    filas_h = jsonl(mac_log)
+    def dia_local(ts):
+        try: return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().date().isoformat()
+        except Exception: return ""
+    por = {d: [] for d in dias}
+    for f in filas_h:
+        d = dia_local(f.get("ts", ""))
+        if d in por: por[d].append(f)
+    def tok(f, k): return (f.get("usage") or {}).get(k, 0) or 0
+    H["hilo_mac"] = {
+        "corridas": [sum(1 for f in por[d] if f.get("evento") == "corrida") for d in dias],
+        "llamadas": [sum(1 for f in por[d] if f.get("evento") == "claude") for d in dias],
+        "mensajes": [sum(f.get("cantidad") or 0 for f in por[d] if f.get("evento") == "nuevos") for d in dias],
+        "entrada": [sum(tok(f, "input_tokens") + tok(f, "cache_read_input_tokens") + tok(f, "cache_creation_input_tokens") for f in por[d] if f.get("evento") == "claude") for d in dias],
+        "salida": [sum(tok(f, "output_tokens") for f in por[d] if f.get("evento") == "claude") for d in dias],
+        "errores": [sum(1 for f in por[d] if f.get("evento") == "error") for d in dias]}
+E["historial"] = H
+E["generado"] = datetime.datetime.now().isoformat(timespec="seconds")
 
 # ---- config
 settings = leer_json(os.path.join(ROOT, "mind", "settings.json"), {}) or {}
@@ -166,9 +194,9 @@ for k, v in E["ctx"].items():
     fila(k, f"{v['tokens']} tokens · medido {v.get('medido', '')}" if v.get("tokens") is not None else f"no se pudo medir · {v.get('error', '')[:80]}")
 print("\nINSTALADO")
 for donde, que, como in E["instalado"]: fila(f"{donde}: {que}", como)
-if E["hijos"]:
-    print("\nHIJOS")
-    for h in E["hijos"]: fila(h["personaje"] or "?", f"{h['casa']} · creada {h['creada']}")
+if E["forks"]:
+    print("\nFORKS")
+    for h in E["forks"]: fila(h["personaje"] or "?", f"{h['casa']} · creada {h['creada']}")
 print("\nCONFIG")
 for k, v in E["config"].items(): fila(k, v)
 print()

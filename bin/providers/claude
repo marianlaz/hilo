@@ -37,7 +37,7 @@ for a in "$@"; do
 done
 case "$prev" in -r|--resume|-c|--continue) cd "$ROOT" ;; esac
 
-# El mod solo si está (un hijo o un fork pueden no tenerlo).
+# El mod solo si está (un fork no lo tiene).
 MOD=""
 [ -f "$HILO_MOD/.claude-plugin/plugin.json" ] && MOD="--plugin-dir $HILO_MOD"
 # shellcheck disable=SC2086

@@ -1,0 +1,81 @@
+#!/bin/sh
+# hilo fork: un fork de Hilo en una carpeta nueva, acá donde estás parado. Mismo know how, otro nombre, otra persona.
+#   hilo fork [nombre] [--sin-arrancar] [--sin-atajo]
+# Pregunta solo el nombre (si no vino). Lo demás lo define el fork en su primera charla: quién es la persona, qué escribe,
+# qué quiere que haga con eso y cómo le gusta que le hablen. Usa los conectores del provider con la cuenta que se loguee.
+# Arma ./<nombre>/ con bin/ (factory y providers), plugins/hilo/ (agente, skills, plantillas) y ficha.json; mind/ nace al
+# primer arranque. Sin mod/, sin body/, sin hilo-mac/, sin app/: eso no es know how, es de la casa madre.
+# Para scripts: HILO_PERSONAJE salta la pregunta; HILO_CASA fija la carpeta; HILO_SIN_ATAJO=1 no escribe el atajo.
+set -e
+
+SELF=$0
+while [ -L "$SELF" ]; do
+  L=$(readlink "$SELF")
+  case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac
+done
+ORIGEN=$(cd "$(dirname "$SELF")/../../.." && pwd)
+[ -f "$ORIGEN/bin/hilo" ] && [ -d "$ORIGEN/bin/providers" ] && [ -f "$ORIGEN/plugins/hilo/plantillas/mente.md" ] || {
+  echo "No encuentro la casa de origen arriba de $SELF (falta bin/hilo, bin/providers o plugins/hilo/plantillas/mente.md)."; exit 1; }
+
+NOMBRE=""; ARRANCAR=1; SIN_ATAJO=${HILO_SIN_ATAJO:-}
+for a in "$@"; do
+  case "$a" in
+    --sin-arrancar) ARRANCAR="" ;;
+    --sin-atajo) SIN_ATAJO=1 ;;
+    -h|--help) sed -n '2,8p' "$SELF"; exit 0 ;;
+    -*) echo "No conozco $a. hilo fork [nombre] [--sin-arrancar] [--sin-atajo]"; exit 1 ;;
+    *) NOMBRE=$a ;;
+  esac
+done
+[ -n "$NOMBRE" ] || NOMBRE=${HILO_PERSONAJE:-}
+if [ -z "$NOMBRE" ]; then
+  [ -t 0 ] || { echo "hilo fork <nombre>"; exit 1; }
+  echo "Un fork de Hilo. ¿Cómo se llama?"
+  printf '> '; IFS= read -r NOMBRE || NOMBRE=""
+  [ -n "$NOMBRE" ] || { echo "Sin nombre no hay fork."; exit 1; }
+fi
+
+json() { printf '%s' "$1" | sed 's/["\\]/\\&/g'; }
+campo() { sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ORIGEN/ficha.json" 2>/dev/null | head -1; }
+SLUG=$(printf '%s' "$NOMBRE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/--*/-/g; s/^-//; s/-$//')
+SLUG=${SLUG:-fork}
+CASA=${HILO_CASA:-$PWD/$SLUG}
+case "$CASA" in "~"*) CASA="$HOME${CASA#\~}" ;; esac
+[ ! -e "$CASA/ficha.json" ] && [ ! -e "$CASA/bin/hilo" ] || { echo "Ya hay una casa en $CASA. No la toco."; exit 1; }
+
+# La casa: lo mínimo para que bin/hilo arranque. Todo copiado, no symlinkeado: la carpeta tiene que seguir andando si se
+# mueve o se lleva a otra Mac. "origen" en la ficha dice de dónde salió. El provider se hereda si el origen fijó uno.
+mkdir -p "$CASA/bin" "$CASA/plugins"
+cp -R "$ORIGEN/bin/." "$CASA/bin/"
+cp -R "$ORIGEN/plugins/hilo" "$CASA/plugins/hilo"
+find "$CASA" -name .DS_Store -delete 2>/dev/null || true
+chmod +x "$CASA/bin/hilo" "$CASA"/bin/providers/* "$CASA"/plugins/hilo/bin/*
+CASA=$(cd "$CASA" && pwd)
+PROVIDER=$(campo provider)
+{
+  printf '{\n  "persona": "",\n  "personaje": "%s",\n' "$(json "$NOMBRE")"
+  [ -z "$PROVIDER" ] || printf '  "provider": "%s",\n' "$PROVIDER"
+  printf '  "primeraVez": true,\n  "creada": "%s",\n  "origen": "%s"\n}\n' "$(date +%F)" "$(json "$ORIGEN")"
+} > "$CASA/ficha.json"
+
+# El atajo: escribir el nombre desde cualquier carpeta. Si ya hay algo con ese nombre, no se pisa.
+ATAJO="$HOME/.local/bin/$SLUG"; ATAJO_MSG=""
+if [ -z "$SIN_ATAJO" ]; then
+  if [ -e "$ATAJO" ]; then
+    ATAJO_MSG="ya existe $ATAJO, no lo pisé"
+  else
+    mkdir -p "$HOME/.local/bin"
+    printf '#!/bin/sh\nexec "%s/bin/hilo" "$@"\n' "$CASA" > "$ATAJO"
+    chmod +x "$ATAJO"
+    ATAJO_MSG="escribí '$SLUG' desde cualquier carpeta"
+    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) ATAJO_MSG="$ATAJO (sumá ~/.local/bin a tu PATH)" ;; esac
+  fi
+fi
+
+echo
+echo "$NOMBRE vive en $CASA${PROVIDER:+ (provider: $PROVIDER)}."
+[ -z "$ATAJO_MSG" ] || echo "Atajo: $ATAJO_MSG."
+echo "La primera vez, el provider pide iniciar sesión: con esa cuenta vienen sus conectores. Después $NOMBRE se presenta y se define charlando."
+[ -n "$ARRANCAR" ] || { echo "Para arrancarlo: $CASA/bin/hilo"; exit 0; }
+echo
+cd "$CASA" && exec "$CASA/bin/hilo"
