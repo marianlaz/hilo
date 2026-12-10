@@ -5,14 +5,58 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MIND="$ROOT/mind"
 PLANTILLAS="$ROOT/plugins/hilo/plantillas"
+# `hilo child`: crea un hijo de Hilo en otra casa (plugins/hilo/bin/hilo-child).
+[ "$1" = child ] && { shift; exec "$ROOT/plugins/hilo/bin/hilo-child" "$@"; }
 
-# Primera vez en esta casa: la ficha y la mente nacen de las plantillas del plugin. Si ya están, no se tocan.
-[ -f "$ROOT/ficha.json" ] || printf '{\n  "persona": "",\n  "personaje": "Hilo",\n  "primeraVez": true\n}\n' > "$ROOT/ficha.json"
+json() { printf '%s' "$1" | sed 's/["\\]/\\&/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'; }
+sedesc() { printf '%s' "$1" | sed 's/[\/&]/\\&/g'; }
+campo() { sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+
+# Primera vez en esta casa: se elige quién vive acá desde la terminal, antes de que arranque Claude.
+# Hilo tal cual, u otro personaje con nombre y soul (cómo habla, qué le importa, en qué se diferencia de Hilo).
+# El nombre de la persona lo pregunta el personaje en la bienvenida, no acá. Sin terminal (scripts, pipes) nace Hilo;
+# HILO_PERSONAJE y HILO_SOUL saltan las preguntas. Si la ficha ya está, no se toca.
+if [ ! -f "$ROOT/ficha.json" ]; then
+  PERSONAJE=${HILO_PERSONAJE:-Hilo}; SOUL=${HILO_SOUL:-}
+  if [ -z "${HILO_PERSONAJE+x}" ] && [ -t 0 ]; then
+    echo
+    echo "Primera vez en esta casa. ¿Quién va a vivir acá?"
+    echo "  1) Hilo"
+    echo "  2) Otro personaje"
+    printf '> '; IFS= read -r R || R=1
+    if [ "$R" = 2 ]; then
+      echo "¿Cómo se llama?"
+      printf '> '; IFS= read -r PERSONAJE || PERSONAJE=""
+      if [ -z "$PERSONAJE" ]; then PERSONAJE=Hilo; echo "Sin nombre, es Hilo."; fi
+      echo "¿Cómo es $PERSONAJE? Unas líneas: cómo habla, qué le importa, en qué se diferencia de Hilo. Línea vacía para terminar."
+      while printf '> '; IFS= read -r L; do
+        [ -n "$L" ] || break
+        SOUL="${SOUL}${SOUL:+
+}$L"
+      done
+      [ -n "$SOUL" ] || echo "Sin soul. Va a ser Hilo con otro nombre; se puede escribir después en ficha.json."
+    fi
+    echo
+  fi
+  {
+    printf '{\n  "persona": "",\n  "personaje": "%s",\n' "$(json "$PERSONAJE")"
+    [ -z "$SOUL" ] || printf '  "soul": "%s",\n' "$(json "$SOUL")"
+    printf '  "primeraVez": true\n}\n'
+  } > "$ROOT/ficha.json"
+fi
+# La mente nace de la plantilla con lo que dice la ficha. Si hay soul, va en "Cómo sos"; si no, esa sección se saca.
 if [ ! -f "$MIND/CLAUDE.md" ]; then
-  PERSONA=$(sed -n 's/.*"persona": *"\([^"]*\)".*/\1/p' "$ROOT/ficha.json")
-  PERSONAJE=$(sed -n 's/.*"personaje": *"\([^"]*\)".*/\1/p' "$ROOT/ficha.json")
+  PERSONA=$(campo persona)
+  PERSONAJE=$(campo personaje)
+  SOUL=$(printf '%b' "$(campo soul)" | sed 's/\\"/"/g')
   mkdir -p "$MIND"
-  sed -e "s/{{persona}}/${PERSONA:-la persona}/g" -e "s/{{personaje}}/${PERSONAJE:-Hilo}/g" "$PLANTILLAS/mente.md" > "$MIND/CLAUDE.md"
+  T="$PLANTILLAS/mente.md"
+  P=$(sedesc "${PERSONA:-la persona}"); PJ=$(sedesc "${PERSONAJE:-Hilo}")
+  if [ -n "$SOUL" ]; then
+    { sed -n '/{{soul}}/q;p' "$T"; printf '%s\n' "$SOUL"; sed '1,/{{soul}}/d' "$T"; }
+  else
+    sed '/^## Cómo sos$/,/^$/d' "$T"
+  fi | sed -e "s/{{persona}}/$P/g" -e "s/{{personaje}}/$PJ/g" > "$MIND/CLAUDE.md"
 fi
 [ -f "$MIND/settings.json" ] || cp "$PLANTILLAS/settings.json" "$MIND/settings.json"
 mkdir -p "$MIND/skills"
@@ -33,4 +77,12 @@ done
 if [ "$CONF" != "$MIND" ]; then
   set -- --settings "$MIND/settings.json" --append-system-prompt-file "$MIND/CLAUDE.md" --add-dir "$ROOT" "$@"
 fi
+# `hilo --resume` / `hilo -c` sin id: Claude lista las sesiones de la carpeta donde estás parado, y las de Hilo
+# viven en la casa. Así que para elegir una, se para en la casa primero. Con un id o nombre, no hace falta.
+prev=""
+for a in "$@"; do
+  case "$prev" in -r|--resume) case "$a" in -*) cd "$ROOT" ;; esac ;; esac
+  prev=$a
+done
+case "$prev" in -r|--resume|-c|--continue) cd "$ROOT" ;; esac
 CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$ROOT/plugins/hilo" --plugin-dir "$ROOT/mod" --agent hilo:hilo --permission-mode acceptEdits "$@"

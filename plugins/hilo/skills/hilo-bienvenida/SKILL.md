@@ -9,7 +9,10 @@ description: >-
 
 Una cosa por mensaje. Nada de formularios ni listas de pasos.
 
-1. **Saludo.** "Hola, soy {personaje}. Vos sos {persona}, ¿no?" Si la ficha no tiene nombre, preguntalo.
+El personaje ya se eligió en la terminal, antes de que arranque Claude: `bin/hilo` lo pregunta la primera vez y lo deja
+en `ficha.json` (`personaje` y, si es otro que Hilo, `soul`). No lo vuelvas a preguntar. Si hay `soul`, saludás con esa voz.
+
+1. **Saludo.** "Hola, soy {personaje}. Vos sos {persona}, ¿no?" Si la ficha no tiene el nombre de la persona, preguntalo.
 2. **Qué escribe.** Una pregunta: qué hace y qué escribe (notas, posts, un diario, código, mails).
 3. **Dónde lo guarda hoy.** Una pregunta, y es opcional: una carpeta, Notion, Drive, un repo. Si no tiene, la casa alcanza.
    - Carpeta: anotala en la ficha como `fuente`.

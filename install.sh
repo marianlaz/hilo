@@ -6,7 +6,7 @@ set -e
 REPO="https://github.com/marianlaz/hilo.git"
 CASA="${HILO_CASA:-$HOME/Desktop/hilo}"
 
-leer() { printf '> '; IFS= read -r R < /dev/tty; printf '%s' "$R"; }
+leer() { printf '> ' >&2; IFS= read -r R < /dev/tty; printf '%s' "$R"; }  # el prompt va a stderr: $(leer) captura solo la respuesta
 esc() { printf '%s' "$1" | sed 's/["\\]/\\&/g'; }
 
 echo
