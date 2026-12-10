@@ -21,5 +21,16 @@ mkdir -p "$MIND/skills"
 SLUG=$(printf '%s' "$ROOT" | sed 's#[^A-Za-z0-9]#-#g')
 mkdir -p "$MIND/projects/$SLUG"
 ln -sfn "mind/projects/$SLUG" "$ROOT/sessions"
-cd "$ROOT"
-CLAUDE_CONFIG_DIR="$MIND" exec claude --plugin-dir "$ROOT/plugins/hilo" --plugin-dir "$ROOT/mod" --agent hilo:hilo "$@"
+# Hilo arranca en la carpeta donde estás, con la cuenta de esa carpeta (misma regla que la función claude del .zshrc):
+# ~/Documents/travelx o un .claude-travelx en el árbol → cuenta TravelX; el resto → la mente de Hilo.
+CONF="$MIND"
+d=$PWD
+while [ "$d" != / ]; do
+  if [ "$d" = "$HOME/Documents/travelx" ] || [ -f "$d/.claude-travelx" ]; then CONF="$HOME/.claude-travelx"; break; fi
+  d=$(dirname "$d")
+done
+# Con otra cuenta, Hilo se lleva su mente (CLAUDE.md) y sus reglas (settings: lo que no puede mandar ni borrar).
+if [ "$CONF" != "$MIND" ]; then
+  set -- --settings "$MIND/settings.json" --append-system-prompt-file "$MIND/CLAUDE.md" --add-dir "$ROOT" "$@"
+fi
+CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$ROOT/plugins/hilo" --plugin-dir "$ROOT/mod" --agent hilo:hilo --permission-mode acceptEdits "$@"
