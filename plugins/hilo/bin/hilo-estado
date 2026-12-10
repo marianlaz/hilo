@@ -1,0 +1,175 @@
+#!/bin/sh
+# hilo estado: qué tiene corriendo Hilo, qué cuesta, cuánto contexto carga y qué hay instalado.
+#   hilo estado          lo imprime
+#   hilo estado --ctx    además mide el contexto inicial (una llamada chica con haiku por cuerpo) y lo guarda
+#   hilo estado --json   lo mismo, como JSON
+# Solo lee: logs, launchd, ps, archivos de la casa. No cambia nada (salvo --ctx, que guarda mind/estado-ctx.json).
+# Todo es opcional: en un hijo sin escritorio ni hilo-mac muestra solo lo que hay.
+set -e
+SELF=$0
+while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+ROOT=$(cd "$(dirname "$SELF")/../../.." && pwd)
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec python3 -I - "$ROOT" "$@" <<'PY'
+import json, os, sys, subprocess, datetime, glob, re
+
+ROOT = sys.argv[1]; flags = sys.argv[2:]
+MEDIR = "--ctx" in flags; COMO_JSON = "--json" in flags
+HOME = os.path.expanduser("~")
+hoy = datetime.date.today().isoformat()
+
+def sh(cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except Exception:
+        return ""
+def jsonl(path):
+    filas = []
+    try:
+        with open(path) as f:
+            for l in f:
+                try: filas.append(json.loads(l))
+                except Exception: pass
+    except FileNotFoundError:
+        pass
+    return filas
+def leer_json(path, default=None):
+    try:
+        with open(path) as f: return json.load(f)
+    except Exception: return default
+def hace(ts):
+    try:
+        t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if t.tzinfo: t = t.astimezone().replace(tzinfo=None)
+        d = datetime.datetime.now() - t
+        m = int(d.total_seconds() // 60)
+        if m < 1: return "recién"
+        if m < 60: return f"hace {m} min"
+        if m < 48 * 60: return f"hace {m // 60} h"
+        return f"hace {m // 1440} días"
+    except Exception:
+        return ""
+
+ficha = leer_json(os.path.join(ROOT, "ficha.json"), {}) or {}
+personaje = ficha.get("personaje") or "Hilo"
+E = {"casa": ROOT, "personaje": personaje, "procesos": [], "costo_hoy": [], "ctx": {}, "instalado": [], "config": {}, "hijos": []}
+
+# ---- procesos
+esc = os.path.join(ROOT, "body", "escritorio")
+if os.path.isdir(esc):
+    pid = sh("pgrep -f 'body/escritorio/build/hilo-vivo' | head -1")
+    cpu = sh(f"ps -o %cpu= -p {pid}").strip() if pid else ""
+    pens = jsonl(os.path.join(esc, "build", "pensar.jsonl"))
+    ult = pens[-1] if pens else None
+    cada = os.environ.get("HILO_PIENSA_MIN", "10")
+    E["procesos"].append({"nombre": f"{personaje} vivo (escritorio)",
+        "estado": f"corriendo · pid {pid} · {cpu}% cpu" if pid else "no está corriendo",
+        "detalle": f"piensa cada {cada} min" + (f" · último {hace(ult['ts'])}: “{ult['texto']}”" if ult and ult.get("texto") else " · todavía no pensó")})
+    hoy_p = [p for p in pens if p.get("ts", "").startswith(hoy)]
+    if hoy_p:
+        E["costo_hoy"].append({"que": "pensar (escritorio)", "llamadas": len(hoy_p), "usd": round(sum(p.get("usd", 0) for p in hoy_p), 4),
+            "modelo": hoy_p[-1].get("modelo", ""), "ctx_prom": int(sum(p.get("ctx", 0) for p in hoy_p) / len(hoy_p)), "errores": sum(1 for p in hoy_p if p.get("error"))})
+    if pens: E["ctx"]["pensar"] = {"tokens": pens[-1].get("ctx", 0), "medido": pens[-1].get("ts", "")[:10]}
+
+mac_log = os.path.join(HOME, "Library", "Application Support", "hilo-mac", "log.jsonl")
+if os.path.isdir(os.path.join(ROOT, "hilo-mac")) or os.path.exists(mac_log):
+    cargado = "com.marianlaz.hilo-mac" in sh("launchctl list")
+    filas = jsonl(mac_log)
+    def local(ts):  # el log de hilo-mac está en UTC
+        try: return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone().date().isoformat()
+        except Exception: return ""
+    de_hoy = [f for f in filas if local(f.get("ts", "")) == hoy]
+    ult = filas[-1] if filas else None
+    corridas = [f for f in de_hoy if f.get("evento") == "corrida"]
+    con_nuevos = [f for f in de_hoy if f.get("evento") == "nuevos" and (f.get("cantidad") or 0) > 0]
+    llamadas = [f for f in de_hoy if f.get("evento") == "claude"]
+    errores = [f for f in de_hoy if f.get("evento") == "error"]
+    E["procesos"].append({"nombre": "hilo-mac (WhatsApp y Slack)",
+        "estado": ("en launchd" if cargado else "launchd apagado") + (f" · última corrida {hace(ult['ts'])} ({ult.get('evento')})" if ult else " · sin log"),
+        "detalle": f"hoy {len(corridas)} corridas, {len(con_nuevos)} con mensajes nuevos ({sum(f.get('cantidad') or 0 for f in con_nuevos)} mensajes), {len(llamadas)} llamadas a Claude, {len(errores)} errores"})
+    ent = sum((f.get("usage") or {}).get("input_tokens", 0) + (f.get("usage") or {}).get("cache_read_input_tokens", 0) + (f.get("usage") or {}).get("cache_creation_input_tokens", 0) for f in llamadas)
+    sal = sum((f.get("usage") or {}).get("output_tokens", 0) for f in llamadas)
+    E["costo_hoy"].append({"que": "hilo-mac", "llamadas": len(llamadas), "usd": None, "modelo": llamadas[-1].get("modelo", "") if llamadas else "",
+        "nota": f"{ent} tokens de entrada, {sal} de salida, {llamadas[-1].get('modelo', '') if llamadas else ''} · en dólares no: el log no trae precio".strip()})
+
+ses = sh("pgrep -f -- '--agent hilo:hilo' | wc -l").strip()
+E["procesos"].append({"nombre": f"{personaje} en la terminal", "estado": f"{ses} sesión(es) abierta(s)" if ses and ses != "0" else "ninguna sesión abierta", "detalle": ""})
+
+# ---- ctx inicial (medido y guardado en mind/estado-ctx.json)
+ctx_path = os.path.join(ROOT, "mind", "estado-ctx.json")
+guardado = leer_json(ctx_path, {}) or {}
+def medir(nombre, cmd):
+    out = sh(cmd, timeout=120)
+    try:
+        d = json.loads(out); u = d.get("usage") or {}
+        tok = u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+        guardado[nombre] = {"tokens": tok, "usd": d.get("total_cost_usd", 0), "medido": hoy}
+    except Exception:
+        guardado[nombre] = {"tokens": None, "medido": hoy, "error": out[-200:]}
+if MEDIR:
+    mind = os.path.join(ROOT, "mind")
+    base = f'CLAUDE_CONFIG_DIR="{mind}" claude -p --model haiku --no-session-persistence --tools "" --output-format json'
+    medir("terminal", f'cd "{ROOT}" && {base} --plugin-dir "{ROOT}/plugins/hilo" --plugin-dir "{ROOT}/mod" --agent hilo:hilo "hola"')
+    medir("terminal sin mod", f'cd "{ROOT}" && {base} --plugin-dir "{ROOT}/plugins/hilo" --agent hilo:hilo "hola"')
+    os.makedirs(mind, exist_ok=True)
+    with open(ctx_path, "w") as f: json.dump(guardado, f, indent=1, ensure_ascii=False)
+for k, v in guardado.items(): E["ctx"][k] = v
+
+# ---- instalado
+def hay(p): return os.path.exists(os.path.expanduser(p))
+E["instalado"].append(("Mac", "atajo `hilo`", "sí" if hay("~/.local/bin/hilo") else "no (~/.local/bin/hilo)"))
+E["instalado"].append(("Mac", "Claude Code", sh("claude --version 2>/dev/null | head -1") or "no encontrado"))
+if os.path.isdir(esc):
+    E["instalado"].append(("Mac", "Hilo vivo (launchd)", "sí" if "com.marianlaz.hilo-vivo" in sh("launchctl list") else "no"))
+if hay("~/.config/theme-switcher"):
+    oscuro = sh("osascript -e 'tell application \"System Events\" to tell appearance preferences to get dark mode'") == "true"
+    E["instalado"].append(("Mac", "dia / noche (theme-switcher)", "sí · ahora " + ("noche" if oscuro else "día")))
+if os.path.isdir(os.path.join(ROOT, "app")):
+    E["instalado"].append(("iPhone", "app (app/, repo hilo-app)", "fuente en la casa; instalar con app/scripts/instalar-iphone.sh"))
+if os.path.isdir(os.path.join(ROOT, "mod")):
+    E["instalado"].append(("Claude Code", "mod (encabezado, Sunset, preguntar antes de escribir)", "lo carga bin/hilo"))
+plugin = leer_json(os.path.join(ROOT, "plugins", "hilo", ".claude-plugin", "plugin.json"), {}) or {}
+skills = sorted(os.listdir(os.path.join(ROOT, "plugins", "hilo", "skills"))) if os.path.isdir(os.path.join(ROOT, "plugins", "hilo", "skills")) else []
+skills = [s for s in skills if not s.startswith(".")]
+E["instalado"].append(("plugin", f"hilo {plugin.get('version', '?')}", f"{len(skills)} skills: " + ", ".join(skills)))
+
+# ---- hijos: casas con ficha.madre = esta
+for f in glob.glob(os.path.join(HOME, "Desktop", "*", "ficha.json")) + glob.glob(os.path.join(HOME, "Documents", "*", "ficha.json")):
+    d = leer_json(f, {}) or {}
+    if d.get("madre") and os.path.realpath(d["madre"]) == os.path.realpath(ROOT):
+        E["hijos"].append({"personaje": d.get("personaje"), "casa": os.path.dirname(f), "creada": d.get("creada", "")})
+
+# ---- config
+settings = leer_json(os.path.join(ROOT, "mind", "settings.json"), {}) or {}
+E["config"] = {"permisos": (settings.get("permissions") or {}).get("defaultMode", "?") + " (bin/hilo fuerza acceptEdits)",
+    "pensar": f"modelo {os.environ.get('HILO_PIENSA_MODELO', 'haiku')}, cada {os.environ.get('HILO_PIENSA_MIN', '10')} min",
+    "cuenta": "la mente de la casa (mind/)", "persona": ficha.get("persona", ""), "primeraVez": ficha.get("primeraVez")}
+
+if COMO_JSON:
+    print(json.dumps(E, ensure_ascii=False, indent=1)); sys.exit(0)
+
+# ---- impresión
+def fila(k, v): print(f"  {k:<28} {v}")
+print(f"\n{personaje} · {ROOT}\n")
+print("PROCESOS")
+for p in E["procesos"]:
+    fila(p["nombre"], p["estado"]);
+    if p["detalle"]: fila("", p["detalle"])
+print("\nCOSTO HOY")
+if not E["costo_hoy"]: fila("", "nada anotado todavía")
+for c in E["costo_hoy"]:
+    if c.get("usd") is None: fila(c["que"], f"{c['llamadas']} llamadas · {c.get('nota', '')}")
+    else: fila(c["que"], f"{c['llamadas']} llamadas · ${c['usd']:.4f} · {c['modelo']} · ctx {c['ctx_prom']} tokens" + (f" · {c['errores']} con error" if c["errores"] else ""))
+print("\nCTX INICIAL (lo que carga antes de que digas nada)")
+if not E["ctx"]: fila("", "sin medir: hilo estado --ctx")
+for k, v in E["ctx"].items():
+    fila(k, f"{v['tokens']} tokens · medido {v.get('medido', '')}" if v.get("tokens") is not None else f"no se pudo medir · {v.get('error', '')[:80]}")
+print("\nINSTALADO")
+for donde, que, como in E["instalado"]: fila(f"{donde}: {que}", como)
+if E["hijos"]:
+    print("\nHIJOS")
+    for h in E["hijos"]: fila(h["personaje"] or "?", f"{h['casa']} · creada {h['creada']}")
+print("\nCONFIG")
+for k, v in E["config"].items(): fila(k, v)
+print()
+PY

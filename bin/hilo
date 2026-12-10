@@ -5,8 +5,10 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 MIND="$ROOT/mind"
 PLANTILLAS="$ROOT/plugins/hilo/plantillas"
-# `hilo child`: crea un hijo de Hilo en otra casa (plugins/hilo/bin/hilo-child).
+# `hilo child`: crea un hijo de Hilo en otra casa. `hilo estado`: qué corre, qué cuesta, qué hay instalado.
+# Solo si la primera palabra es exactamente esa; cualquier otra cosa va a claude como siempre.
 [ "$1" = child ] && { shift; exec "$ROOT/plugins/hilo/bin/hilo-child" "$@"; }
+[ "$1" = estado ] && { shift; exec "$ROOT/plugins/hilo/bin/hilo-estado" "$@"; }
 
 json() { printf '%s' "$1" | sed 's/["\\]/\\&/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'; }
 sedesc() { printf '%s' "$1" | sed 's/[\/&]/\\&/g'; }
