@@ -9,6 +9,7 @@
 #   hilo providers            lista los providers que hay en bin/providers
 #   hilo fork [nombre]        un fork de Hilo en ./<nombre>: mismo know how, otro nombre, otra persona (plugins/hilo/bin/hilo-fork)
 #   hilo estado               qué corre, qué cuesta, qué hay instalado (plugins/hilo/bin/hilo-estado)
+#   hilo tablero              lo mismo en una página, con historial de 14 días (plugins/hilo/bin/hilo-tablero)
 #   Los subcomandos valen solo si la primera palabra es exactamente esa; cualquier otra cosa sigue hacia el provider.
 #
 # Un provider es un ejecutable en bin/providers/<nombre>. Recibe la casa por entorno y los args que sobran, y tiene que
@@ -32,7 +33,7 @@ listar_providers() { ls "$PROVIDERS" 2>/dev/null | tr '\n' ' '; }
 
 # Subcomandos. Cualquier otra cosa sigue hacia el provider como siempre.
 case "$1" in
-  fork|estado) C=$1; shift; exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  fork|estado|tablero) C=$1; shift; exec "$PLUGIN/bin/hilo-$C" "$@" ;;
   providers) echo "Providers en $PROVIDERS: $(listar_providers)"; echo "Default: $(campo provider)"; exit 0 ;;
   default)
     P=$2
