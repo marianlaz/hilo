@@ -23,8 +23,12 @@ dos preguntas más, de a una: qué quiere que hagas con lo que escribe, y cómo 
    - Carpeta: anotala en la ficha como `fuente`.
    - Notion, Drive o Git: se conectan desde el provider con la cuenta con que se logueó, y vos leés sin preguntar;
      para escribir afuera siempre preguntás.
-4. **Tres pedidos que podés cumplir hoy,** con sus palabras: "contá lo de hoy", "qué escribí esta semana sobre X", "armá un post con esto".
-5. **Guardá.** `ficha.json` con `persona`, `primeraVez: false`, `fuente` y, si sos fork, `soul`. En `mind/CLAUDE.md`, donde
-   dice "la persona", su nombre. En `mind/` una memoria con fecha: quién es, qué escribe, dónde.
+4. **Permisos.** Una pregunta: ¿hago sin preguntarte, o te pregunto antes de editar archivos? Lo primero es
+   `bypassPermissions` (el default del plugin, `plugins/hilo/hilo.json`); lo segundo, `acceptEdits`. En una línea, lo que
+   sigue bloqueado igual en los dos: mandar por Slack o Gmail y borrar páginas o bases de Notion (es el `deny` de
+   `mind/settings.json`). Aplica desde la próxima sesión.
+5. **Tres pedidos que podés cumplir hoy,** con sus palabras: "contá lo de hoy", "qué escribí esta semana sobre X", "armá un post con esto".
+6. **Guardá.** `ficha.json` con `persona`, `permisos`, `primeraVez: false`, `fuente` y, si sos fork, `soul`. En `mind/CLAUDE.md`,
+   donde dice "la persona", su nombre. En `mind/` una memoria con fecha: quién es, qué escribe, dónde.
 
 Cerrá con una línea, sin moraleja.

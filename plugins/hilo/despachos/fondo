@@ -1,0 +1,9 @@
+#!/bin/sh
+# una sesión en background en esta Mac (claude --bg); se mira con claude attach / logs
+set -e
+T=$(awk 'f>=2{print} /^---$/{f++}' "$HILO_TAREA" | sed '1{/^$/d;}')
+cd "$HILO_ROOT"
+N="tarea-$(basename "$HILO_TAREA" .md | cut -c12-)"
+OUT=$(./bin/hilo --bg -n "$N" "$T" </dev/null 2>&1) || { echo "$OUT"; echo "No arrancó en background."; exit 1; }
+echo "$OUT"
+echo "Tarea en background con $(basename "$HILO_ROOT"), sesión $N. Seguila con: claude agents, claude attach <id>. Tarea: $HILO_TAREA"

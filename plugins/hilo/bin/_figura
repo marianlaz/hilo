@@ -1,0 +1,27 @@
+# shellcheck shell=sh
+# Se "sourcea" desde bin/hilo y hilo-fork. Elige la cara del personaje: el ovillo (el dibujo de Hilo), un emoji, o la del provider.
+#   FIGURA=$(elegir_figura "<default>")   pregunta por la tty; el menú va a stderr, la elección a stdout
+#   figura_valida "<x>"                   0 si sirve: ovillo, provider, o algo corto (un emoji) sin comillas ni barras
+# Queda en ficha.json como "figura". El mod la dibuja en el encabezado de Claude Code; en otro provider no se ve.
+EMOJIS="🧶 🧙 🐺 ⭐ 🔺"   # ovillo, mago, lobo, estrella, triángulo (Mariano, 09/12/2026). No hay estrella rosa en Unicode.
+figura_valida() {
+  case "$1" in ovillo|provider) return 0 ;; ""|*\"*|*\\*|*" "*) return 1 ;; esac
+  [ "$(printf '%s' "$1" | wc -c | tr -d ' ')" -le 8 ]   # un emoji son 3 a 8 bytes; una palabra no entra
+}
+elegir_figura() {
+  DEF=${1:-ovillo}; i=1
+  echo "¿Qué cara tiene? (enter: $DEF)" >&2
+  echo "  1) ovillo, el dibujo de Hilo" >&2
+  for e in $EMOJIS; do i=$((i+1)); echo "  $i) $e" >&2; done
+  i=$((i+1)); echo "  $i) provider: la cara que trae el CLI, sin dibujo" >&2
+  echo "  o escribí un emoji" >&2
+  printf '> ' >&2; IFS= read -r R || R=""
+  case "$R" in
+    "") echo "$DEF"; return ;;
+    1) echo ovillo; return ;;
+    7) echo provider; return ;;
+    [2-6]) j=1; for e in $EMOJIS; do j=$((j+1)); [ "$j" = "$R" ] && { echo "$e"; return; }; done ;;
+    [0-9]*) echo "No hay opción $R. Queda $DEF." >&2; echo "$DEF"; return ;;
+  esac
+  if figura_valida "$R"; then echo "$R"; else echo "Eso no me sirve de cara. Queda $DEF." >&2; echo "$DEF"; fi
+}

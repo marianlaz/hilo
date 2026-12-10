@@ -38,6 +38,24 @@ for a in "$@"; do
 done
 case "$prev" in -r|--resume|-c|--continue) cd "$ROOT" ;; esac
 
+# En un fork las skills llevan el nombre del personaje: hilo-escribir es irene-escribir, y el agente es irene:irene.
+# El origen no se toca: se arma una copia renombrada en mind/nucleo-claude en cada arranque. Con Hilo, el plugin va tal cual.
+SLUG=$(printf '%s' "${HILO_PERSONAJE:-Hilo}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/--*/-/g; s/^-//; s/-$//')
+[ -n "$SLUG" ] || SLUG=hilo
+renombrar() {  # renombrar <dir con skills/> : hilo-* pasa a <slug>-* en carpetas, frontmatter y referencias
+  [ "$SLUG" = hilo ] && return 0
+  for d in "$1"/skills/hilo-*/; do [ -d "$d" ] || continue; n=$(basename "$d"); mv "$d" "$1/skills/$SLUG-${n#hilo-}"; done
+  find "$1" -name '*.md' -exec sed -i '' "s/hilo-\([a-z]\)/$SLUG-\1/g" {} +
+}
+NUCLEO="$PLUGIN"; AGENTE="hilo:hilo"
+if [ "$SLUG" != hilo ]; then
+  NUCLEO="$MIND/nucleo-claude"; rm -rf "$NUCLEO"; cp -R "$PLUGIN" "$NUCLEO"
+  sed -i '' "s/\"name\": *\"hilo\"/\"name\": \"$SLUG\"/" "$NUCLEO/.claude-plugin/plugin.json"
+  [ -f "$NUCLEO/agents/hilo.md" ] && mv "$NUCLEO/agents/hilo.md" "$NUCLEO/agents/$SLUG.md" && sed -i '' "s/^name: hilo$/name: $SLUG/" "$NUCLEO/agents/$SLUG.md"
+  renombrar "$NUCLEO"
+  AGENTE="$SLUG:$SLUG"
+fi
+
 # Las capabilities instaladas (caps/*/skills/*) entran como un plugin más, "caps", que se rearma en cada arranque en
 # mind/caps-claude. Es la traducción de la capability (formato neutro) al formato de Claude Code; cada provider hace la suya.
 CAPSARG=""
@@ -47,6 +65,7 @@ if ls "$HILO_CAPS"/*/skills/*/SKILL.md >/dev/null 2>&1; then
   mkdir -p "$CP/.claude-plugin" "$CP/skills"
   printf '{\n  "name": "caps",\n  "description": "Capabilities instaladas en esta casa (caps/). Se rearma en cada arranque."\n}\n' > "$CP/.claude-plugin/plugin.json"
   for s in "$HILO_CAPS"/*/skills/*/; do cp -R "$s" "$CP/skills/$(basename "$s")"; done
+  renombrar "$CP"
   CAPSARG="--plugin-dir $CP"
 fi
 
@@ -67,4 +86,4 @@ if [ -z "$MANUAL" ]; then
   set -- --permission-mode "$MODO" "$@"
 fi
 # shellcheck disable=SC2086
-CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$PLUGIN" $CAPSARG $MOD --agent hilo:hilo "$@"
+CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$NUCLEO" $CAPSARG $MOD --agent "$AGENTE" "$@"

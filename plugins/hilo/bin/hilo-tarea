@@ -1,0 +1,50 @@
+#!/bin/sh
+# hilo tarea: le pasa una tarea a otro Hilo. Dónde la hace lo decide un despacho (plugins/hilo/despachos/<destino>).
+#   hilo tarea [--a <destino>] [--para <sesión>] [--casa <ruta>] "<tarea>"     (o la tarea por stdin)
+#   hilo tarea despachos                                                    lista los destinos
+# Destinos: terminal (default: una ventana nueva con hilo), fondo (sesión en background, claude --bg),
+# sesion (una sesión abierta, por nombre: --para), nube (sesión en la nube, claude --cloud).
+# --casa: la casa que la hace (default, esta). Cada tarea queda en <casa>/mind/tareas/<fecha>.md: qué, a dónde, cuándo.
+# Un despacho es un ejecutable que recibe por entorno HILO_ROOT (la casa), HILO_TAREA (archivo con el texto) y
+# HILO_PARA (puede estar vacío). Sale con 0 si la entregó, e imprime una línea con dónde quedó.
+set -e
+SELF=$0
+while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+ROOT=$(cd "$(dirname "$SELF")/../../.." && pwd)
+DESPACHOS="$ROOT/plugins/hilo/despachos"
+
+A=terminal; PARA=""; CASA=$ROOT
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --a) A=$2; shift 2 ;;
+    --para) PARA=$2; shift 2 ;;
+    --casa) CASA=$2; shift 2 ;;
+    despachos) echo "Destinos en $DESPACHOS:"; for d in "$DESPACHOS"/*; do printf '  %-10s %s\n' "$(basename "$d")" "$(sed -n '2s/^# *//p' "$d")"; done; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$SELF"; exit 0 ;;
+    --) shift; break ;;
+    -*) echo "No conozco $1. hilo tarea --help"; exit 1 ;;
+    *) break ;;
+  esac
+done
+TEXTO="$*"
+# sesion sin --para solo lista: no hace falta tarea ni queda recibo.
+if [ "$A" = sesion ] && [ -z "$PARA" ]; then
+  case "$CASA" in "~"*) CASA="$HOME${CASA#\~}" ;; esac
+  echo "Sesiones abiertas de $CASA (para mandar: hilo tarea --a sesion --para <nombre> \"...\"):"
+  HILO_ROOT=$(cd "$CASA" && pwd) HILO_TAREA="" HILO_PARA="" exec "$DESPACHOS/sesion"
+fi
+[ -n "$TEXTO" ] || { [ -t 0 ] && { echo "¿Qué tarea? hilo tarea \"...\""; exit 1; }; TEXTO=$(cat); }
+[ -n "$TEXTO" ] || { echo "La tarea está vacía."; exit 1; }
+
+D="$DESPACHOS/$A"
+[ -x "$D" ] || { echo "No conozco el destino '$A'. Hay: $(ls "$DESPACHOS" | tr '\n' ' ')"; exit 1; }
+case "$CASA" in "~"*) CASA="$HOME${CASA#\~}" ;; esac
+CASA=$(cd "$CASA" 2>/dev/null && pwd) || { echo "No existe la casa $CASA."; exit 1; }
+[ -x "$CASA/bin/hilo" ] && [ -f "$CASA/ficha.json" ] || { echo "$CASA no es una casa de Hilo (falta bin/hilo o ficha.json)."; exit 1; }
+
+# El recibo: la tarea queda escrita en la casa que la hace, antes de despacharla.
+mkdir -p "$CASA/mind/tareas"
+F="$CASA/mind/tareas/$(date '+%Y-%m-%d-%H%M%S').md"
+{ printf -- '---\ndestino: %s\n' "$A"; [ -z "$PARA" ] || printf 'para: %s\n' "$PARA"
+  printf 'desde: %s\nfecha: %s\n---\n\n%s\n' "$ROOT" "$(date '+%F %H:%M')" "$TEXTO"; } > "$F"
+HILO_ROOT=$CASA HILO_TAREA=$F HILO_PARA=$PARA "$D"

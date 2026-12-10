@@ -6,6 +6,9 @@
 // Es texto plano porque la Terminal de Apple no muestra imágenes y Geist Mono
 // solo trae nativos los bloques, las líneas de caja y el ASCII (el braille lo
 // toma de otra fuente y sale a puntitos).
+//
+// Es la cara de Hilo. Un fork elige otra en su ficha (`figura`): un emoji, que
+// register.tsx muestra tal cual, o "provider" para dejar el encabezado de Claude.
 
 export type Celda = { ch: string; fg: number | null; bg: number | null }
 

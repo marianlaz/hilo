@@ -1,0 +1,15 @@
+#!/bin/sh
+# una ventana nueva de Terminal con hilo, arrancando con la tarea
+# HILO_FLAGS (opcional): flags extra para hilo, por ejemplo --cloud (lo usa el despacho nube).
+# Escribe un lanzador al lado de la tarea y lo abre con osascript; el lanzador se borra solo al arrancar.
+set -e
+[ "$(uname)" = Darwin ] || { echo "El destino terminal abre Terminal.app: solo en macOS."; exit 1; }
+L="${HILO_TAREA%.md}.sh"
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+cat > "$L" <<LANZA
+rm -f "\$0"
+cd $(q "$HILO_ROOT") && exec ./bin/hilo ${HILO_FLAGS:-} -n $(q "tarea-$(basename "$HILO_TAREA" .md | cut -c12-)") "\$(awk 'f>=2{print} /^---\$/{f++}' $(q "$HILO_TAREA") | sed '1{/^\$/d;}')"
+LANZA
+osascript -e 'on run argv' -e 'tell application "Terminal"' -e 'activate' \
+  -e 'do script "exec sh " & quoted form of (item 1 of argv)' -e 'end tell' -e 'end run' "$L" >/dev/null
+echo "Abrí una terminal nueva con $(basename "$HILO_ROOT"), sesión tarea-$(basename "$HILO_TAREA" .md | cut -c12-). Tarea: $HILO_TAREA"

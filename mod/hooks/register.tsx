@@ -5,6 +5,24 @@ import { makeColors } from './make-colors.js'
 import { filas } from './ovillo'
 import { COLUMNAS, RENGLONES, celdas } from './lapiz'
 
+// La ficha de la casa: personaje y figura. bin/hilo exporta HILO_ROOT; sin eso, o sin ficha, queda vacía.
+type Ficha = { personaje?: string; figura?: string }
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function leerFicha($: any): Promise<Ficha> {
+  try {
+    const root = await $.env.get('HILO_ROOT')
+    if (!root) return {}
+    const texto = await $.fs.read(`${root}/ficha.json`)
+    const d = JSON.parse(String(texto)) as Record<string, unknown>
+    return {
+      personaje: typeof d.personaje === 'string' ? d.personaje : undefined,
+      figura: typeof d.figura === 'string' ? d.figura : undefined,
+    }
+  } catch {
+    return {}
+  }
+}
+
 // Conectores donde Mariano pidió preguntar siempre antes de mandar, borrar o publicar.
 const CONECTORES = /^mcp__claude_ai_(Notion|Slack|Google_Drive|Gmail|Google_Calendar|Atlassian_Rovo)__/
 
@@ -59,16 +77,28 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('ui.render', { component: 'Welcome' }, ($, e, next) => {
+  on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
     if (e.surface !== 'terminal') {
       return next(e)
     }
+    // Quién vive en la casa y qué cara tiene: ficha.json de la casa (bin/hilo deja HILO_ROOT en el entorno).
+    // figura: "ovillo" (o nada) es el dibujo de Hilo; "provider" deja el encabezado de Claude tal cual;
+    // cualquier otra cosa (un emoji) se muestra tal cual, grande a la izquierda.
+    const ficha = await leerFicha($)
+    if (ficha.figura === 'provider') {
+      return next(e)
+    }
+    const emoji = ficha.figura && ficha.figura !== 'ovillo' ? ficha.figura : null
+    const nombre = ficha.personaje || 'Hilo'
+
     const { Box, Text, Client } = $.ui.resolve(e)
     const p = e.props
     const lugar = [p.agent ? `@${p.agent}` : null, p.cwd || null].filter(Boolean).join(' · ')
 
-    // En una copia del encabezado (/resume, un export) va quieto.
-    const ovillo = p.isLive ? (
+    // En una copia del encabezado (/resume, un export) el ovillo va quieto.
+    const cara = emoji ? (
+      <Text>{emoji}</Text>
+    ) : p.isLive ? (
       <Client key="ovillo" module="./ovillo.tsx" props={null} width={COLUMNAS} height={RENGLONES} />
     ) : (
       <Box flexDirection="column">
@@ -78,12 +108,12 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="row" columnGap={2}>
-        <Box flexDirection="column" width={COLUMNAS} flexShrink={0}>
-          {ovillo}
+        <Box flexDirection="column" width={emoji ? 3 : COLUMNAS} flexShrink={0}>
+          {cara}
         </Box>
         <Box flexDirection="column" flexShrink={1}>
           <Text wrap="truncate-end">
-            <Text bold color="#c24a35">Hilo</Text>
+            <Text bold color="#c24a35">{nombre}</Text>
             <Text dimColor>  Seguime.</Text>
           </Text>
           <Text dimColor wrap="truncate-end">Claude Code v{p.version} · {p.model} · {p.plan}</Text>

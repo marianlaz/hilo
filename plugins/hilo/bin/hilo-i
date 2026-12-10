@@ -12,7 +12,7 @@ while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) S
 ROOT=${HILO_ROOT:-$(cd "$(dirname "$SELF")/../../.." && pwd)}
 CAPS="$ROOT/caps"
 REPO="https://github.com/marianlaz/hilo.git"
-campo() { [ -f "$ROOT/ficha.json" ] && sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+campo() { [ -f "$ROOT/ficha.json" ] || return 0; sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
 
 # ---- fuente
 FUENTE=""; FUENTE_TMP=""

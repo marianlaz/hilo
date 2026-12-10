@@ -24,8 +24,10 @@ CAPS="$ROOT/caps"
 
 json() { printf '%s' "$1" | sed 's/["\\]/\\&/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'; }
 sedesc() { printf '%s' "$1" | sed 's/[\/&]/\\&/g'; }
-campo() { [ -f "$ROOT/ficha.json" ] && sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+campo() { [ -f "$ROOT/ficha.json" ] || return 0; sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
 listar_providers() { ls "$PROVIDERS" 2>/dev/null | tr '\n' ' '; }
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/--*/-/g; s/^-//; s/-$//'; }
+. "$PLUGIN/bin/_figura"
 
 ayuda() {
   P=$(campo personaje); P=${P:-Hilo}; PR=$(campo provider); PR=${PR:-claude}
@@ -106,9 +108,10 @@ PROVIDER=${PROVIDER:-claude}
 # Primera vez en esta casa: se elige quién vive acá desde la terminal, antes de que arranque el modelo.
 # Hilo tal cual, u otro personaje con nombre y soul (cómo habla, qué le importa, en qué se diferencia de Hilo).
 # El nombre de la persona lo pregunta el personaje en la bienvenida, no acá. Sin terminal (scripts, pipes) nace Hilo;
-# HILO_PERSONAJE y HILO_SOUL saltan las preguntas. Si la ficha ya está, no se toca.
+# Después, la cara (figura): el ovillo, un emoji, o la del provider. El mod la dibuja en el encabezado de Claude Code.
+# HILO_PERSONAJE, HILO_SOUL y HILO_FIGURA saltan las preguntas. Si la ficha ya está, no se toca.
 if [ ! -f "$ROOT/ficha.json" ]; then
-  PERSONAJE=${HILO_PERSONAJE:-Hilo}; SOUL=${HILO_SOUL:-}
+  PERSONAJE=${HILO_PERSONAJE:-Hilo}; SOUL=${HILO_SOUL:-}; FIGURA=${HILO_FIGURA:-}
   if [ -z "${HILO_PERSONAJE+x}" ] && [ -t 0 ]; then
     echo
     echo "Primera vez en esta casa. ¿Quién va a vivir acá?"
@@ -128,9 +131,12 @@ if [ ! -f "$ROOT/ficha.json" ]; then
       [ -n "$SOUL" ] || echo "Sin soul. Va a ser Hilo con otro nombre; se puede escribir después en ficha.json."
     fi
     echo
+    [ -n "$FIGURA" ] || FIGURA=$(elegir_figura ovillo)
+    echo
   fi
+  figura_valida "$FIGURA" || FIGURA=ovillo
   {
-    printf '{\n  "persona": "",\n  "personaje": "%s",\n' "$(json "$PERSONAJE")"
+    printf '{\n  "persona": "",\n  "personaje": "%s",\n  "figura": "%s",\n' "$(json "$PERSONAJE")" "$FIGURA"
     [ -z "$SOUL" ] || printf '  "soul": "%s",\n' "$(json "$SOUL")"
     printf '  "primeraVez": true\n}\n'
   } > "$ROOT/ficha.json"
@@ -143,12 +149,15 @@ if [ ! -f "$MIND/CLAUDE.md" ]; then
   mkdir -p "$MIND"
   T="$PLANTILLAS/mente.md"
   P=$(sedesc "${PERSONA:-la persona}"); PJ=$(sedesc "${PERSONAJE:-Hilo}")
+  # En un fork, las skills llevan su nombre: hilo-escribir pasa a ser <slug>-escribir (el provider las renombra igual).
+  SL=$(slug "${PERSONAJE:-Hilo}")
   if [ -n "$SOUL" ]; then
     { sed -n '/{{soul}}/q;p' "$T"; printf '%s\n' "$SOUL"; sed '1,/{{soul}}/d' "$T"; }
   else
     sed '/^## Cómo sos$/,/^$/d' "$T"
   fi | if [ -n "$PERSONA" ]; then cat; else sed 's/ {{persona}} es {{persona}}: no "mi usuario"\.//'; fi \
-     | sed -e "s/{{persona}}/$P/g" -e "s/{{personaje}}/$PJ/g" > "$MIND/CLAUDE.md"
+     | sed -e "s/{{persona}}/$P/g" -e "s/{{personaje}}/$PJ/g" \
+     | if [ -n "$SL" ] && [ "$SL" != hilo ]; then sed "s/hilo-\([a-z]\)/$SL-\1/g"; else cat; fi > "$MIND/CLAUDE.md"
 fi
 mkdir -p "$MIND/skills"
 

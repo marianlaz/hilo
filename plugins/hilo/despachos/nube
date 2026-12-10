@@ -1,0 +1,10 @@
+#!/bin/sh
+# una sesión en la nube (claude --cloud), con la cuenta de la casa
+# Corre en un entorno remoto: no tiene la casa ni sus archivos, solo el texto de la tarea y la cuenta.
+# --cloud pide una terminal interactiva: si hay, corre acá; si no, abre una ventana nueva (despacho terminal).
+set -e
+if [ -t 0 ] && [ -t 1 ]; then
+  T=$(awk 'f>=2{print} /^---$/{f++}' "$HILO_TAREA" | sed '1{/^$/d;}')
+  cd "$HILO_ROOT" && exec ./bin/hilo --cloud "$T"
+fi
+HILO_FLAGS=--cloud exec "$(dirname "$0")/terminal"

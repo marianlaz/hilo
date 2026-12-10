@@ -5,7 +5,8 @@
 # qué quiere que haga con eso y cómo le gusta que le hablen. Usa los conectores del provider con la cuenta que se loguee.
 # Arma ./<nombre>/ con bin/ (factory y providers), plugins/hilo/ (agente, skills, plantillas) y ficha.json; mind/ nace al
 # primer arranque. Sin mod/, sin body/, sin hilo-mac/, sin app/: eso no es know how, es de la casa madre.
-# Para scripts: HILO_PERSONAJE salta la pregunta; HILO_CASA fija la carpeta; HILO_SIN_ATAJO=1 no escribe el atajo.
+# Después del nombre, la cara (figura): el ovillo, un emoji, o la del provider. Con mod/ copiado, Claude Code la dibuja.
+# Para scripts: HILO_PERSONAJE y HILO_FIGURA saltan las preguntas; HILO_CASA fija la carpeta; HILO_SIN_ATAJO=1 no escribe el atajo.
 set -e
 
 SELF=$0
@@ -35,6 +36,11 @@ if [ -z "$NOMBRE" ]; then
   [ -n "$NOMBRE" ] || { echo "Sin nombre no hay fork."; exit 1; }
 fi
 
+. "$ORIGEN/plugins/hilo/bin/_figura"
+FIGURA=${HILO_FIGURA:-}
+if [ -z "$FIGURA" ] && [ -t 0 ]; then echo; FIGURA=$(elegir_figura ovillo); fi
+figura_valida "$FIGURA" || FIGURA=ovillo
+
 json() { printf '%s' "$1" | sed 's/["\\]/\\&/g'; }
 campo() { sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ORIGEN/ficha.json" 2>/dev/null | head -1; }
 SLUG=$(printf '%s' "$NOMBRE" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g; s/--*/-/g; s/^-//; s/-$//')
@@ -48,12 +54,16 @@ case "$CASA" in "~"*) CASA="$HOME${CASA#\~}" ;; esac
 mkdir -p "$CASA/bin" "$CASA/plugins"
 cp -R "$ORIGEN/bin/." "$CASA/bin/"
 cp -R "$ORIGEN/plugins/hilo" "$CASA/plugins/hilo"
+# El mod (la cara y el lápiz en Claude Code) va si el origen lo tiene, sin lo que se regenera (types, node_modules).
+if [ -f "$ORIGEN/mod/.claude-plugin/plugin.json" ]; then
+  cp -R "$ORIGEN/mod" "$CASA/mod"; rm -rf "$CASA/mod/.claude-plugin/types" "$CASA/mod/node_modules"
+fi
 find "$CASA" -name .DS_Store -delete 2>/dev/null || true
 chmod +x "$CASA/bin/hilo" "$CASA"/bin/providers/* "$CASA"/plugins/hilo/bin/*
 CASA=$(cd "$CASA" && pwd)
 PROVIDER=$(campo provider)
 {
-  printf '{\n  "persona": "",\n  "personaje": "%s",\n' "$(json "$NOMBRE")"
+  printf '{\n  "persona": "",\n  "personaje": "%s",\n  "figura": "%s",\n' "$(json "$NOMBRE")" "$FIGURA"
   [ -z "$PROVIDER" ] || printf '  "provider": "%s",\n' "$PROVIDER"
   printf '  "primeraVez": true,\n  "creada": "%s",\n  "origen": "%s"\n}\n' "$(date +%F)" "$(json "$ORIGEN")"
 } > "$CASA/ficha.json"
@@ -73,7 +83,7 @@ if [ -z "$SIN_ATAJO" ]; then
 fi
 
 echo
-echo "$NOMBRE vive en $CASA${PROVIDER:+ (provider: $PROVIDER)}."
+echo "$NOMBRE vive en $CASA${PROVIDER:+ (provider: $PROVIDER)}. Cara: $FIGURA."
 [ -z "$ATAJO_MSG" ] || echo "Atajo: $ATAJO_MSG."
 echo "La primera vez, el provider pide iniciar sesión: con esa cuenta vienen sus conectores. Después $NOMBRE se presenta y se define charlando."
 [ -n "$ARRANCAR" ] || { echo "Para arrancarlo: $CASA/bin/hilo"; exit 0; }
