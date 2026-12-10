@@ -3,21 +3,16 @@
 # Todo vive en esta carpeta: el plugin (plugins/hilo), el mod (mod/), la mente (mind/), la ficha y los providers (bin/providers).
 # Rutas relativas a este archivo: la carpeta se copia a otra Mac y sigue andando (solo pide login de nuevo).
 #
-#   hilo [args]               arranca con el provider de la ficha ("provider"), o claude si no dice nada
-#   hilo --con <provider>     arranca con otro provider por esta vez (también HILO_PROVIDER=<provider>)
-#   hilo default <provider>   deja ese provider como default en la ficha
-#   hilo providers            lista los providers que hay en bin/providers
-#   hilo fork [nombre]        un fork de Hilo en ./<nombre>: mismo know how, otro nombre, otra persona (plugins/hilo/bin/hilo-fork)
-#   hilo estado               qué corre, qué cuesta, qué hay instalado (plugins/hilo/bin/hilo-estado)
-#   hilo tablero              lo mismo en una página, con historial de 14 días (plugins/hilo/bin/hilo-tablero)
-#   Los subcomandos valen solo si la primera palabra es exactamente esa; cualquier otra cosa sigue hacia el provider.
+# `hilo --help` imprime el uso. Los subcomandos del núcleo viven en plugins/hilo/bin/hilo-<nombre>; los de las
+# capabilities instaladas, en caps/<cap>/bin/hilo-<nombre>. Cualquier otra cosa sigue hacia el provider.
 #
 # Un provider es un ejecutable en bin/providers/<nombre>. Recibe la casa por entorno y los args que sobran, y tiene que
-# resolver cuatro cosas con eso: quién soy (plugins/hilo/agents/hilo.md + mind/CLAUDE.md), las skills (plugins/hilo/skills
-# y mind/skills), la memoria (mind/, sin mezclarla con la config de ese CLI para otros usos) y los permisos (leer sin
-# preguntar; mandar, borrar o publicar afuera, preguntando). Lo que su CLI no pueda hacer, lo dice en vez de disimularlo.
+# resolver cuatro cosas con eso: quién soy (plugins/hilo/agents/hilo.md + mind/CLAUDE.md), las skills (plugins/hilo/skills,
+# caps/*/skills y mind/skills), la memoria (mind/, sin mezclarla con la config de ese CLI para otros usos) y los permisos
+# (leer sin preguntar; mandar, borrar o publicar afuera, preguntando). Lo que su CLI no pueda hacer, lo dice en vez de disimularlo.
 #   HILO_ROOT        la casa                      HILO_PLUGIN      plugins/hilo (agente, skills, plantillas)
 #   HILO_MIND        mind/ (memoria y sesiones)   HILO_MOD         mod/ (UI de Claude Code; puede no existir)
+#   HILO_CAPS        caps/ (capabilities instaladas; puede no existir)
 #   HILO_PERSONAJE   nombre del personaje         HILO_PERSONA     nombre de la persona (puede estar vacío)
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,15 +20,52 @@ MIND="$ROOT/mind"
 PLUGIN="$ROOT/plugins/hilo"
 PLANTILLAS="$PLUGIN/plantillas"
 PROVIDERS="$ROOT/bin/providers"
+CAPS="$ROOT/caps"
 
 json() { printf '%s' "$1" | sed 's/["\\]/\\&/g' | awk 'NR>1{printf "\\n"} {printf "%s", $0}'; }
 sedesc() { printf '%s' "$1" | sed 's/[\/&]/\\&/g'; }
 campo() { [ -f "$ROOT/ficha.json" ] && sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
 listar_providers() { ls "$PROVIDERS" 2>/dev/null | tr '\n' ' '; }
 
+ayuda() {
+  P=$(campo personaje); P=${P:-Hilo}; PR=$(campo provider); PR=${PR:-claude}
+  cat <<EOF
+$P en la terminal. Lee lo que escribís y lo convierte en algo. Casa: $ROOT
+
+  hilo                      arranca (provider: $PR)
+  hilo <prompt>             arranca con ese primer mensaje
+  hilo -c | --resume        sigue la última charla | elige una
+  hilo --con <provider>     arranca con otro provider por esta vez
+  hilo default <provider>   fija el provider default en la ficha
+  hilo providers            lista los providers (bin/providers)
+
+  hilo fork [nombre]        un fork de $P en ./<nombre>: mismo know how, otro nombre, otra persona
+  hilo i [cap...]           lista o instala capabilities (know how empaquetado) en caps/
+  hilo train [cap]          entrena una capability nueva, o afina una, charlando a partir de un ejemplo
+EOF
+  if ls "$CAPS"/*/bin/hilo-* >/dev/null 2>&1; then
+    echo
+    echo "Capabilities instaladas con comando:"
+    for b in "$CAPS"/*/bin/hilo-*; do
+      c=$(basename "$(dirname "$(dirname "$b")")"); n=$(basename "$b" | sed 's/^hilo-//')
+      d=$(sed -n '2s/^# *hilo [a-z-]*: *//p' "$b" | cut -c1-70)
+      printf '  hilo %-19s %s (cap %s)\n' "$n" "$d" "$c"
+    done
+  fi
+  cat <<EOF
+
+  hilo <sub> --help         ayuda de cada subcomando
+  Todo lo demás va directo al provider.
+EOF
+}
+
 # Subcomandos. Cualquier otra cosa sigue hacia el provider como siempre.
-case "$1" in
-  fork|estado|tablero) C=$1; shift; exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+case "${1:-}" in
+  -h|--help|help|ayuda) ayuda; exit 0 ;;
+  fork|i) C=$1; shift; HILO_ROOT=$ROOT exec "$PLUGIN/bin/hilo-$C" "$@" ;;
+  train)
+    shift; N=${1:-}; [ -n "$N" ] && shift
+    set -- "Entrená una capability${N:+: $N}. Seguí la skill hilo-train, paso por paso." "$@" ;;
   providers) echo "Providers en $PROVIDERS: $(listar_providers)"; echo "Default: $(campo provider)"; exit 0 ;;
   default)
     P=$2
@@ -48,6 +80,15 @@ case "$1" in
     fi
     echo "Default: $P. Para probar otro por una vez: hilo --con <provider>."; exit 0 ;;
 esac
+# Comandos de las capabilities instaladas: caps/<cap>/bin/hilo-<nombre>. Si hay uno con ese nombre, es ese.
+if [ -n "${1:-}" ]; then
+  case "$1" in
+    -*) ;;
+    *) for b in "$CAPS"/*/bin/hilo-"$1"; do
+         [ -x "$b" ] && { shift; HILO_ROOT=$ROOT exec "$b" "$@"; }
+       done ;;
+  esac
+fi
 
 # Qué provider arranca: --con por esta vez, HILO_PROVIDER, la ficha, o claude.
 PROVIDER=${HILO_PROVIDER:-}
@@ -107,7 +148,7 @@ if [ ! -f "$MIND/CLAUDE.md" ]; then
 fi
 mkdir -p "$MIND/skills"
 
-HILO_ROOT=$ROOT HILO_MIND=$MIND HILO_PLUGIN=$PLUGIN HILO_MOD="$ROOT/mod" HILO_PROVIDER=$PROVIDER
+HILO_ROOT=$ROOT HILO_MIND=$MIND HILO_PLUGIN=$PLUGIN HILO_MOD="$ROOT/mod" HILO_CAPS=$CAPS HILO_PROVIDER=$PROVIDER
 HILO_PERSONAJE=$(campo personaje) HILO_PERSONA=$(campo persona)
-export HILO_ROOT HILO_MIND HILO_PLUGIN HILO_MOD HILO_PROVIDER HILO_PERSONAJE HILO_PERSONA
+export HILO_ROOT HILO_MIND HILO_PLUGIN HILO_MOD HILO_CAPS HILO_PROVIDER HILO_PERSONAJE HILO_PERSONA
 exec "$PROVIDERS/$PROVIDER" "$@"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # hilo tablero: Hilo por dentro, en una página. Procesos, costo, contexto, historial, instalado, config.
-#   hilo tablero             genera los datos y abre body/tablero/tablero.html
+#   hilo tablero             genera los datos y abre tablero.html
 #   hilo tablero --ctx       además mide el contexto inicial (lo mismo que hilo estado --ctx)
 #   hilo tablero --no-abrir  solo genera los datos (para cron o para mirar el JSON)
 # Los datos salen de hilo-estado --json y quedan en body/tablero/build/estado.js (window.__estado).
@@ -10,7 +10,9 @@ SELF=$0
 while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
 AQUI=$(cd "$(dirname "$SELF")" && pwd)
 ROOT=$(cd "$AQUI/../../.." && pwd)
-TABLERO="$ROOT/body/tablero"
+# El html viaja con la capability (caps/estado/tablero). Si la casa tiene body/tablero propio, gana ese.
+TABLERO="$AQUI/../tablero"
+[ -f "$ROOT/body/tablero/tablero.html" ] && TABLERO="$ROOT/body/tablero"
 ABRIR=1; FLAGS=""
 for a in "$@"; do case "$a" in --no-abrir) ABRIR=0 ;; *) FLAGS="$FLAGS $a" ;; esac; done
 [ -f "$TABLERO/tablero.html" ] || { echo "No está $TABLERO/tablero.html"; exit 1; }

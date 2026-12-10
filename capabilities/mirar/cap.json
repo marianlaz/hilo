@@ -1,0 +1,9 @@
+{
+  "name": "mirar",
+  "description": "Mira un video entero desde un link: lo baja, transcribe lo que se dice y mira los cuadros. Todo local.",
+  "requires": [
+    { "bin": "uv", "como": "brew install uv" },
+    { "bin": "ffmpeg", "como": "brew install ffmpeg" }
+  ],
+  "nota": "yt-dlp y whisper corren con uvx, no se instalan. La primera vez whisper baja su modelo (~1,6 GB)."
+}

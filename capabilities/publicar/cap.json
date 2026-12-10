@@ -1,0 +1,7 @@
+{
+  "name": "publicar",
+  "description": "Deja un texto como borrador en la wiki de Hilo en Notion (Hilo Void), con su recibo. Nunca publica solo.",
+  "requires": [
+    { "conector": "Notion", "como": "conectarlo en claude.ai (Configuración > Conectores) con la cuenta que loguea el provider" }
+  ]
+}

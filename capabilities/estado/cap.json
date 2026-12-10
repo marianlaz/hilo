@@ -1,0 +1,8 @@
+{
+  "name": "estado",
+  "description": "Qué corre, qué cuesta y qué hay instalado en la casa: `hilo estado` en la terminal, `hilo tablero` en una página.",
+  "requires": [
+    { "bin": "python3", "como": "xcode-select --install" }
+  ],
+  "comandos": ["estado", "tablero"]
+}

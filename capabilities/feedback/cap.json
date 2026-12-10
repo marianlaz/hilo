@@ -1,0 +1,5 @@
+{
+  "name": "feedback",
+  "description": "Junta feedback sobre Hilo (qué pidió, qué esperaba, qué pasó) y lo manda al dueño.",
+  "requires": []
+}

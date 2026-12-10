@@ -37,8 +37,20 @@ for a in "$@"; do
 done
 case "$prev" in -r|--resume|-c|--continue) cd "$ROOT" ;; esac
 
+# Las capabilities instaladas (caps/*/skills/*) entran como un plugin más, "caps", que se rearma en cada arranque en
+# mind/caps-claude. Es la traducción de la capability (formato neutro) al formato de Claude Code; cada provider hace la suya.
+CAPSARG=""
+CP="$MIND/caps-claude"
+rm -rf "$CP"
+if ls "$HILO_CAPS"/*/skills/*/SKILL.md >/dev/null 2>&1; then
+  mkdir -p "$CP/.claude-plugin" "$CP/skills"
+  printf '{\n  "name": "caps",\n  "description": "Capabilities instaladas en esta casa (caps/). Se rearma en cada arranque."\n}\n' > "$CP/.claude-plugin/plugin.json"
+  for s in "$HILO_CAPS"/*/skills/*/; do cp -R "$s" "$CP/skills/$(basename "$s")"; done
+  CAPSARG="--plugin-dir $CP"
+fi
+
 # El mod solo si está (un fork no lo tiene).
 MOD=""
 [ -f "$HILO_MOD/.claude-plugin/plugin.json" ] && MOD="--plugin-dir $HILO_MOD"
 # shellcheck disable=SC2086
-CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$PLUGIN" $MOD --agent hilo:hilo --permission-mode acceptEdits "$@"
+CLAUDE_CONFIG_DIR="$CONF" exec claude --plugin-dir "$PLUGIN" $CAPSARG $MOD --agent hilo:hilo --permission-mode acceptEdits "$@"

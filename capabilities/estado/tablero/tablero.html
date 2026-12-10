@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hilo por dentro</title>
+<!--
+  Hilo por dentro. Una página que muestra lo que `hilo estado --json` sabe: qué corre, qué cuesta, cuánto contexto
+  carga, el historial de 14 días, qué hay instalado y la config. Los datos los escribe `hilo tablero` en
+  build/estado.js (window.__estado); esta página no llama a nada ni corre nada. Para actualizar: `hilo tablero`.
+  Día y noche los toma del sistema, con la paleta de la casa (papel y tinta de día, ciruela y brasa de noche).
+-->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --papel:#f2eee7; --sup:#fcfaf6; --tinta:#221811; --fuerte:#0f0703; --texto:#665444; --linea:#d4cdc1;
+  --brasa:#8f4700; --brasa-suave:rgba(143,71,0,.14); --mal:#b3372c; --bien:#4c7a3a;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --papel:#1c1520; --sup:#241b28; --tinta:#f6e8dc; --fuerte:#fff6ee; --texto:#b49e92; --linea:#332836;
+    --brasa:#c4702e; --brasa-suave:rgba(196,112,46,.18); --mal:#e0665a; --bien:#8fb87a; }
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--papel);color:var(--tinta);font:15px/1.45 Inter,system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:40px 28px 64px}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:28px}
+h1{font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em}
+h1 small{display:block;font-size:13px;font-weight:400;color:var(--texto);margin-top:4px}
+.gen{font-size:13px;color:var(--texto);text-align:right}
+.gen code{font:500 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tinta);background:var(--sup);border:1px solid var(--linea);border-radius:5px;padding:2px 6px}
+h2{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--texto);margin:32px 0 10px}
+.fila{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.tile{background:var(--sup);border:1px solid var(--linea);border-radius:10px;padding:16px 18px 14px;min-width:0}
+.tile .lab{font-size:13px;color:var(--texto)}
+.tile .val{font-size:30px;font-weight:600;color:var(--fuerte);line-height:1.1;margin:6px 0 4px;overflow-wrap:anywhere}
+.tile .val.hero{font-size:48px}
+.tile .sub{font-size:13px;color:var(--texto);min-height:1.4em}
+.tile .sub b{font-weight:500;color:var(--tinta)}
+.estado{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bien);margin-right:7px;vertical-align:1px}
+.estado.off{background:var(--mal)}
+.estado.q{background:var(--linea)}
+.card{background:var(--sup);border:1px solid var(--linea);border-radius:10px;padding:16px 18px;min-width:0}
+.card h3{font-size:14px;font-weight:500;margin:0 0 2px;color:var(--tinta)}
+.card .nota{font-size:12.5px;color:var(--texto);margin:0 0 10px}
+.dos{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+svg.ch{display:block;width:100%;height:150px;overflow:visible}
+svg.ch text{font:11.5px Inter,system-ui,sans-serif;fill:var(--texto);font-variant-numeric:tabular-nums}
+svg.ch .grid{stroke:var(--linea);stroke-width:1}
+svg.ch .bar{fill:var(--brasa);transition:opacity .12s}
+svg.ch .bar.hoy{fill:var(--brasa)}
+svg.ch .bar.gris{fill:var(--brasa);opacity:.45}
+svg.ch g.b:hover .bar{opacity:1;filter:brightness(1.12)}
+svg.ch .hit{fill:transparent}
+svg.ch .top{fill:var(--tinta);font-weight:500}
+.tip{position:fixed;pointer-events:none;background:var(--sup);border:1px solid var(--linea);border-radius:8px;padding:8px 10px;font-size:12.5px;color:var(--texto);box-shadow:0 6px 24px rgba(0,0,0,.12);opacity:0;transition:opacity .1s;z-index:9;max-width:260px}
+.tip b{display:block;font-size:15px;color:var(--fuerte);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:9px 10px;border-top:1px solid var(--linea);vertical-align:top}
+tr:first-child td{border-top:0}
+th{font-size:12px;font-weight:500;color:var(--texto);border-top:0;padding-top:4px}
+td.k{color:var(--texto);width:34%;white-space:nowrap}
+td.k span{display:block;font-size:12px;opacity:.8;white-space:normal}
+td.n{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+td.v{color:var(--tinta)}
+td.v .d{display:block;font-size:13px;color:var(--texto);margin-top:2px;overflow-wrap:anywhere}
+.vacio{color:var(--texto);font-size:14px;padding:18px;text-align:center;border:1px dashed var(--linea);border-radius:10px}
+.pill{display:inline-block;font-size:11.5px;color:var(--texto);border:1px solid var(--linea);border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:middle}
+details{margin-top:8px}
+summary{font-size:13px;color:var(--texto);cursor:pointer;user-select:none}
+.sinDatos{padding:40px 24px;text-align:center}
+.sinDatos code{font:500 13px ui-monospace,Menlo,monospace;background:var(--sup);border:1px solid var(--linea);border-radius:6px;padding:3px 8px}
+@media print{ .tile,.card{break-inside:avoid} }
+</style></head><body>
+<main id="m"></main>
+<div class="tip" id="tip"></div>
+<script src="build/estado.js"></script>
+<script>
+(function(){
+const E = window.__estado;
+const M = document.getElementById('m');
+const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt != null) n.textContent = txt; return n; };
+if (!E) {
+  const d = el('div', 'sinDatos');
+  d.appendChild(el('p', null, 'Todavía no hay datos. Generalos con:'));
+  d.appendChild(el('code', null, 'hilo tablero'));
+  M.appendChild(d); return;
+}
+const quien = E.personaje || 'Hilo';
+document.title = quien + ' por dentro';
+const usd = v => v == null ? '' : (v < 0.01 ? '$' + v.toFixed(4) : '$' + v.toFixed(2));
+const num = v => v == null ? '' : v.toLocaleString('es-AR');
+const comp = v => v == null ? '' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? Math.round(v / 1e3) + 'K' : v.toLocaleString('es-AR');
+const hace = iso => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 2880 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
+const diaCorto = iso => { const d = new Date(iso + 'T12:00:00'); return d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' }).replace('.', ''); };
+
+// ---- encabezado
+const h = el('header');
+const t = el('h1', null, quien + ' por dentro');
+t.appendChild(el('small', null, E.casa || ''));
+h.appendChild(t);
+const g = el('div', 'gen');
+g.appendChild(document.createTextNode('Datos de ' + (E.generado ? new Date(E.generado).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '?') + ' (' + hace(E.generado) + '). Actualizar: '));
+g.appendChild(el('code', null, 'hilo tablero'));
+h.appendChild(g);
+M.appendChild(h);
+
+// ---- procesos: un tile por proceso
+M.appendChild(el('h2', null, 'Qué está corriendo'));
+const fp = el('div', 'fila');
+(E.procesos || []).forEach(p => {
+  const tl = el('div', 'tile');
+  const vivo = /corriendo|en launchd|abierta/.test(p.estado) && !/no está|apagado|ninguna/.test(p.estado);
+  const lab = el('div', 'lab'); lab.appendChild(el('span', 'estado' + (vivo ? '' : ' off'))); lab.appendChild(document.createTextNode(p.nombre));
+  tl.appendChild(lab);
+  const partes = p.estado.split(' · ');
+  const ms = partes[0].match(/^(\d+) sesión\(es\)/); // "1 sesión(es) abierta(s)" viene del script, acá se lee mejor
+  tl.appendChild(el('div', 'val', ms ? (ms[1] === '1' ? '1 sesión abierta' : ms[1] + ' sesiones abiertas') : partes[0]));
+  const sub = el('div', 'sub');
+  if (partes.length > 1) { sub.appendChild(el('b', null, partes.slice(1).join(' · '))); if (p.detalle) sub.appendChild(document.createTextNode(' · ')); }
+  sub.appendChild(document.createTextNode(p.detalle || ''));
+  tl.appendChild(sub);
+  fp.appendChild(tl);
+});
+if (!E.procesos || !E.procesos.length) fp.appendChild(el('div', 'vacio', 'Nada que mirar: esta casa no tiene procesos propios.'));
+M.appendChild(fp);
+
+// ---- costo hoy: tiles. Los dólares solo cuando el log los trae; si no, tokens, y se dice.
+M.appendChild(el('h2', null, 'Qué gastó hoy'));
+const fc = el('div', 'fila');
+(E.costo_hoy || []).forEach(c => {
+  const tl = el('div', 'tile');
+  tl.appendChild(el('div', 'lab', c.que));
+  if (c.usd != null) {
+    tl.appendChild(el('div', 'val', usd(c.usd)));
+    const s = el('div', 'sub'); s.appendChild(el('b', null, `${c.llamadas} llamadas`)); s.appendChild(document.createTextNode(` · ${c.modelo} · ctx ${num(c.ctx_prom)} tokens` + (c.errores ? ` · ${c.errores} con error` : '')));
+    tl.appendChild(s);
+  } else {
+    const m = (c.nota || '').match(/(\d+) tokens de entrada, (\d+) de salida/);
+    tl.appendChild(el('div', 'val', m ? comp(+m[1]) + ' tokens' : `${c.llamadas} llamadas`));
+    const s = el('div', 'sub'); s.appendChild(el('b', null, `${c.llamadas} llamadas`));
+    s.appendChild(document.createTextNode(` · ${c.modelo}` + (m ? ` · ${comp(+m[2])} de salida` : '') + ' · sin precio: el log anota tokens, no dólares'));
+    tl.appendChild(s);
+  }
+  fc.appendChild(tl);
+});
+if (!E.costo_hoy || !E.costo_hoy.length) fc.appendChild(el('div', 'vacio', 'Nada anotado todavía hoy.'));
+M.appendChild(fc);
+
+// ---- ctx inicial
+M.appendChild(el('h2', null, 'Contexto inicial (lo que carga antes de que digas nada)'));
+const fx = el('div', 'fila');
+const ctxs = Object.entries(E.ctx || {});
+ctxs.forEach(([k, v]) => {
+  const tl = el('div', 'tile');
+  tl.appendChild(el('div', 'lab', k));
+  tl.appendChild(el('div', 'val', v.tokens != null ? num(v.tokens) : 'sin medir'));
+  const s = el('div', 'sub');
+  if (v.tokens != null) { s.appendChild(el('b', null, 'tokens')); s.appendChild(document.createTextNode((v.usd != null ? ` · ${usd(v.usd)} la medida` : '') + ` · medido ${v.medido || '?'}`)); }
+  else s.appendChild(document.createTextNode((v.error || '').slice(0, 90)));
+  tl.appendChild(s);
+  fx.appendChild(tl);
+});
+if (!ctxs.length) fx.appendChild(el('div', 'vacio', 'Sin medir. Correr hilo tablero --ctx.'));
+M.appendChild(fx);
+const notaCtx = el('p', 'nota'); notaCtx.style.marginTop = '8px';
+notaCtx.textContent = 'La medida de la terminal es una llamada chica sin herramientas: una sesión interactiva carga además las herramientas MCP, que suman más.';
+M.appendChild(notaCtx);
+
+// ---- historial 14 días: una serie por gráfico, color brasa, hoy pleno y el resto más suave.
+const H = E.historial;
+if (H && (H.pensar || H.hilo_mac)) {
+  M.appendChild(el('h2', null, 'Últimos 14 días'));
+  const fh = el('div', 'dos');
+  const tip = document.getElementById('tip');
+  function barras(titulo, nota, dias, vals, fmt, fmtTip) {
+    const card = el('div', 'card');
+    card.appendChild(el('h3', null, titulo));
+    card.appendChild(el('p', 'nota', nota));
+    const W = 480, Hh = 150, padL = 40, padR = 8, padT = 18, padB = 24;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ch'); svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`); svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', titulo);
+    const mx = Math.max(...vals, 0);
+    // tope redondo: 1, 2, 5 × 10^n
+    const pot = Math.pow(10, Math.floor(Math.log10(mx || 1)));
+    const tope = mx === 0 ? 1 : [1, 2, 5, 10].map(k => k * pot).find(k => k >= mx);
+    const plotW = W - padL - padR, plotH = Hh - padT - padB;
+    const slot = plotW / dias.length, bw = Math.min(24, slot - 4);
+    const y = v => padT + plotH - (v / tope) * plotH;
+    const S = (tag, attrs) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+    [0, .5, 1].forEach(f => {
+      const yy = y(tope * f);
+      svg.appendChild(S('line', { class: 'grid', x1: padL, x2: W - padR, y1: yy, y2: yy }));
+      const tx = S('text', { x: padL - 6, y: yy + 4, 'text-anchor': 'end' }); tx.textContent = fmt(tope * f); svg.appendChild(tx);
+    });
+    const hoy = dias.length - 1;
+    const iMax = vals.indexOf(Math.max(...vals));
+    dias.forEach((d, i) => {
+      const x = padL + i * slot + (slot - bw) / 2, v = vals[i], hb = Math.max(0, y(0) - y(v));
+      const grp = S('g', { class: 'b', tabindex: '0' });
+      const r = Math.min(4, hb / 2);
+      // barra con el extremo redondeado arriba y cuadrado en la base
+      if (hb > 0) {
+        const p = `M${x},${y(0)} V${y(v) + r} Q${x},${y(v)} ${x + r},${y(v)} H${x + bw - r} Q${x + bw},${y(v)} ${x + bw},${y(v) + r} V${y(0)} Z`;
+        grp.appendChild(S('path', { class: 'bar ' + (i === hoy ? 'hoy' : 'gris'), d: p }));
+      }
+      grp.appendChild(S('rect', { class: 'hit', x: padL + i * slot, y: padT - 6, width: slot, height: plotH + 6 + padB }));
+      if (i === iMax && v > 0) { const tx = S('text', { class: 'top', x: x + bw / 2, y: y(v) - 5, 'text-anchor': 'middle' }); tx.textContent = fmt(v); svg.appendChild(tx); }
+      if (i % 2 === hoy % 2) { const tx = S('text', { x: x + bw / 2, y: Hh - 6, 'text-anchor': 'middle' }); tx.textContent = i === hoy ? 'hoy' : diaCorto(d); svg.appendChild(tx); }
+      const mostrar = ev => {
+        tip.textContent = '';
+        tip.appendChild(el('b', null, fmtTip(v)));
+        tip.appendChild(document.createTextNode(i === hoy ? 'hoy, ' + diaCorto(d) : diaCorto(d)));
+        tip.style.opacity = 1;
+        const px = ev && ev.clientX != null ? ev.clientX : grp.getBoundingClientRect().left + bw;
+        const py = ev && ev.clientY != null ? ev.clientY : grp.getBoundingClientRect().top;
+        tip.style.left = Math.min(px + 12, innerWidth - 270) + 'px'; tip.style.top = (py - 48) + 'px';
+      };
+      grp.addEventListener('pointermove', mostrar); grp.addEventListener('focus', mostrar);
+      grp.addEventListener('pointerleave', () => tip.style.opacity = 0); grp.addEventListener('blur', () => tip.style.opacity = 0);
+      svg.appendChild(grp);
+    });
+    card.appendChild(svg);
+    // vista tabla, siempre disponible
+    const det = el('details'); det.appendChild(el('summary', null, 'Ver como tabla'));
+    const tb = el('table');
+    dias.forEach((d, i) => { if (!vals[i] && i !== hoy) return; const tr = el('tr'); tr.appendChild(el('td', 'k', i === hoy ? 'hoy' : diaCorto(d))); tr.appendChild(el('td', 'n', fmtTip(vals[i]))); tb.appendChild(tr); });
+    det.appendChild(tb); card.appendChild(det);
+    return card;
+  }
+  if (H.pensar) {
+    const tot = H.pensar.llamadas.reduce((a, b) => a + b, 0);
+    fh.appendChild(barras('Pensar del escritorio, en dólares por día', `${tot} pensamientos en 14 días · ${usd(H.pensar.usd.reduce((a, b) => a + b, 0))} en total · modelo chico`, H.dias, H.pensar.usd, v => v ? '$' + (v < 0.1 ? v.toFixed(3) : v.toFixed(2)) : '0', v => usd(v) || '$0'));
+  }
+  if (H.hilo_mac) {
+    const tot = H.hilo_mac.entrada.reduce((a, b) => a + b, 0);
+    fh.appendChild(barras('hilo-mac, tokens de entrada por día', `${comp(tot)} tokens en 14 días · ${H.hilo_mac.llamadas.reduce((a, b) => a + b, 0)} llamadas · ${H.hilo_mac.mensajes.reduce((a, b) => a + b, 0)} mensajes mirados · en dólares no: el log no trae precio`, H.dias, H.hilo_mac.entrada, comp, v => num(v) + ' tokens'));
+    const err = H.hilo_mac.errores.reduce((a, b) => a + b, 0);
+    if (err) fh.appendChild(barras('hilo-mac, errores por día', `${err} errores en 14 días`, H.dias, H.hilo_mac.errores, v => String(v), v => v + (v === 1 ? ' error' : ' errores')));
+  }
+  M.appendChild(fh);
+}
+
+// ---- instalado + hijos + config, en tablas
+function tabla(filas) {
+  const tb = el('table');
+  filas.forEach(([k, kk, v, d]) => {
+    const tr = el('tr');
+    const tk = el('td', 'k', k); if (kk) tk.appendChild(el('span', null, kk)); tr.appendChild(tk);
+    const tv = el('td', 'v', v); if (d) tv.appendChild(el('span', 'd', d)); tr.appendChild(tv);
+    tb.appendChild(tr);
+  });
+  return tb;
+}
+const dos = el('div', 'dos');
+const ci = el('card'); ci.className = 'card'; ci.appendChild(el('h3', null, 'Instalado'));
+ci.appendChild(tabla((E.instalado || []).map(([donde, que, como]) => [donde, que, como])));
+dos.appendChild(ci);
+const cc = el('div', 'card'); cc.appendChild(el('h3', null, 'Config'));
+cc.appendChild(tabla(Object.entries(E.config || {}).map(([k, v]) => [k, '', v == null ? '' : String(v)])));
+const forks = E.forks || E.hijos || [];
+if (forks.length) {
+  cc.appendChild(el('h3', null, 'Forks')).style.marginTop = '16px';
+  cc.appendChild(tabla(forks.map(hj => [hj.personaje || '?', hj.creada ? 'creada ' + hj.creada : '', hj.casa])));
+}
+dos.appendChild(cc);
+M.appendChild(el('h2', null, 'Qué hay y cómo está configurado'));
+M.appendChild(dos);
+})();
+</script>
+</body></html>

@@ -1,0 +1,106 @@
+#!/bin/sh
+# hilo i: instala capabilities en esta casa. Una capability es know how empaquetado: caps/<nombre>/ con cap.json,
+# skills/ y bin/ opcional. Los providers cargan las skills de caps/*/skills; bin/hilo corre lo que haya en caps/*/bin.
+#   hilo i                     lista lo instalado (caps/) y lo disponible en la fuente
+#   hilo i <cap> [<cap>...]    instala: link si la fuente es esta misma casa, copia si no. Chequea requires y dice qué falta.
+#   hilo i quitar <cap>        saca caps/<cap> (lo instalado, no la fuente)
+#   hilo i fuente              dice de dónde instala
+# La fuente, en orden: capabilities/ de esta casa; capabilities/ de la casa de origen (ficha "origen"); el repo de Hilo en GitHub.
+set -e
+SELF=$0
+while [ -L "$SELF" ]; do L=$(readlink "$SELF"); case "$L" in /*) SELF=$L ;; *) SELF=$(dirname "$SELF")/$L ;; esac; done
+ROOT=${HILO_ROOT:-$(cd "$(dirname "$SELF")/../../.." && pwd)}
+CAPS="$ROOT/caps"
+REPO="https://github.com/marianlaz/hilo.git"
+campo() { [ -f "$ROOT/ficha.json" ] && sed -n "s/.*\"$1\": *\"\(.*\)\",*\$/\1/p" "$ROOT/ficha.json" | head -1; }
+
+# ---- fuente
+FUENTE=""; FUENTE_TMP=""
+fuente() {
+  [ -n "$FUENTE" ] && return
+  if [ -d "$ROOT/capabilities" ]; then FUENTE="$ROOT/capabilities"; return; fi
+  O=$(campo origen)
+  if [ -n "$O" ] && [ -d "$O/capabilities" ]; then FUENTE="$O/capabilities"; return; fi
+  command -v git >/dev/null 2>&1 || { echo "Sin capabilities/ acá ni en el origen, y sin git para bajar el repo."; exit 1; }
+  FUENTE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/hilo-caps.XXXXXX")
+  echo "Bajando capabilities de $REPO..." >&2
+  git clone --quiet --depth 1 "$REPO" "$FUENTE_TMP/hilo" || { echo "No pude bajar $REPO."; exit 1; }
+  FUENTE="$FUENTE_TMP/hilo/capabilities"
+}
+limpiar() { [ -n "$FUENTE_TMP" ] && rm -rf "$FUENTE_TMP"; }
+trap limpiar EXIT
+
+# ---- leer cap.json (python3 si está; si no, solo la description con sed)
+desc() { sed -n 's/.*"description": *"\(.*\)",*$/\1/p' "$1/cap.json" | head -1; }
+requires() {  # imprime una línea por requisito: ok|falta<TAB>qué<TAB>cómo
+  command -v python3 >/dev/null 2>&1 || { echo "?	python3 no está: no puedo chequear requires	xcode-select --install"; return; }
+  python3 -I - "$1/cap.json" <<'EOF'
+import json, shutil, sys
+d = json.load(open(sys.argv[1]))
+for r in d.get("requires", []):
+    como = r.get("como", "")
+    if "bin" in r:
+        print(("ok" if shutil.which(r["bin"]) else "falta") + "\t" + r["bin"] + "\t" + como)
+    elif "conector" in r:
+        print("conector\t" + r["conector"] + "\t" + como)
+    elif "cap" in r:
+        print("cap\t" + r["cap"] + "\t" + como)
+EOF
+}
+mostrar_requires() {
+  requires "$1" | while IFS='	' read -r estado que como; do
+    case "$estado" in
+      ok) echo "    ok      $que" ;;
+      falta) echo "    falta   $que${como:+  →  $como}" ;;
+      conector) echo "    conector $que${como:+  →  $como}" ;;
+      cap) echo "    cap     $que (instalala también: hilo i $que)" ;;
+      "?") echo "    ?       $que${como:+  →  $como}" ;;
+    esac
+  done
+}
+
+# ---- comandos
+case "${1:-}" in
+  ""|lista|list)
+    echo "Instaladas en $CAPS:"
+    if ls "$CAPS"/*/cap.json >/dev/null 2>&1; then
+      for c in "$CAPS"/*/; do n=$(basename "$c"); L=""; [ -L "${c%/}" ] && L=" (link)"; echo "  $n$L  $(desc "$c")"; done
+    else echo "  ninguna"; fi
+    fuente
+    echo "Disponibles en $FUENTE:"
+    for c in "$FUENTE"/*/; do
+      n=$(basename "$c"); [ -f "$c/cap.json" ] || continue
+      [ -e "$CAPS/$n" ] && continue
+      echo "  $n  $(desc "$c")"
+    done
+    echo "Para instalar: hilo i <nombre>"
+    ;;
+  fuente) fuente; echo "$FUENTE" ;;
+  quitar|rm)
+    shift; [ -n "${1:-}" ] || { echo "hilo i quitar <cap>"; exit 1; }
+    for n in "$@"; do
+      [ -e "$CAPS/$n" ] || { echo "$n no está instalada."; continue; }
+      rm -rf "$CAPS/$n"; echo "Saqué $n de $CAPS."
+    done ;;
+  -h|--help) sed -n '2,9p' "$SELF" ;;
+  *)
+    fuente
+    for n in "$@"; do
+      case "$n" in -*) echo "No conozco $n. hilo i --help"; exit 1 ;; esac
+      [ -f "$FUENTE/$n/cap.json" ] || { echo "No hay una capability '$n' en $FUENTE."; continue; }
+      if [ -e "$CAPS/$n" ]; then echo "$n ya está instalada. Para rehacerla: hilo i quitar $n && hilo i $n"; continue; fi
+      mkdir -p "$CAPS"
+      if [ "$FUENTE" = "$ROOT/capabilities" ]; then
+        ln -s "../capabilities/$n" "$CAPS/$n"; COMO="link a capabilities/$n"
+      else
+        cp -R "$FUENTE/$n" "$CAPS/$n"; find "$CAPS/$n" -name .DS_Store -delete 2>/dev/null || true; COMO="copia de $FUENTE/$n"
+      fi
+      [ -d "$CAPS/$n/bin" ] && chmod +x "$CAPS/$n/bin"/* 2>/dev/null
+      echo "$n instalada ($COMO): $(desc "$CAPS/$n")"
+      mostrar_requires "$CAPS/$n"
+      if ls "$CAPS/$n/bin"/hilo-* >/dev/null 2>&1; then
+        echo "    comandos: $(ls "$CAPS/$n/bin" | sed 's/^hilo-/hilo /' | tr '\n' ' ')"
+      fi
+    done
+    echo "Las skills nuevas se cargan en el próximo arranque de hilo." ;;
+esac
